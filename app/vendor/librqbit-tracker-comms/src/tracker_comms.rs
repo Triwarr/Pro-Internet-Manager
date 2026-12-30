@@ -154,6 +154,7 @@ impl TrackerComms {
             .into_iter()
             .filter_map(|t| match t.scheme() {
                 "http" | "https" => Some(SupportedTracker::Http(t)),
+                "udp" if crate::NO_UDP.load(std::sync::atomic::Ordering::Relaxed) => None,
                 "udp" => Some(SupportedTracker::Udp(t)),
                 _ => {
                     debug!("unsupported tracker URL: {}", t);

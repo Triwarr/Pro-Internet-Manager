@@ -47,12 +47,15 @@ mod default_app;
 mod download;
 mod extras_ui;
 mod files_ui;
+mod more;
 mod import_ui;
 mod paths;
 mod pimlog;
 mod platform;
+mod play;
 mod power;
 mod progress_ui;
+mod proxy;
 mod queue;
 mod refresh;
 mod theme;
@@ -137,6 +140,9 @@ struct Job {
     uuid: String,
     /// 0.6.0: the torrent, for a torrent or magnet link.
     torrent: Option<Arc<torrents::Torrent>>,
+    /// 0.7.0: fetch the parts from front to back, and where a player reads now.
+    in_order: bool,
+    play_from: Arc<AtomicU64>,
 }
 
 /// 0.3.0: one connection of a download: its byte range and live state.
@@ -202,6 +208,8 @@ impl Job {
             expected: Default::default(),
             uuid: download::new_uuid(),
             torrent: None,
+            in_order: false,
+            play_from: Default::default(),
         }
     }
 
@@ -428,7 +436,11 @@ fn human_time(seconds: u64) -> String {
 /// 0.2.2: one short line for the row (the complete yt-dlp / ffmpeg / HTTP text stays in pim.log).
 fn short_reason(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    let known: [(&[&str], &str); 22] = [
+    let known: [(&[&str], &str); 26] = [
+        (&["a stream cannot use a socks5 proxy"], "Streams need an HTTP proxy, not SOCKS5"),
+        (&["torrents need a socks5 proxy"], "Torrents need a SOCKS5 proxy"),
+        (&["proxy authentication", "407 proxy", "http 407"], "The proxy asks for a login"),
+        (&["proxy", "socks"], "The proxy does not answer, check Options > Proxy"),
         (&["network connection \""], "The chosen network (VPN) is not available"),
         (&["already in the list"], "This torrent is already in the list"),
         (&["sign in to confirm", "confirm you\u{2019}re not a bot", "confirm you're not a bot"], "YouTube asks to sign in (cookies needed)"),
@@ -480,7 +492,7 @@ fn short_reason(error: &str) -> String {
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    proxy::builder()?
         .user_agent("RustDownloadManager/0.1")
         .redirect(reqwest::redirect::Policy::limited(10))
         .timeout(Duration::from_secs(60))
@@ -833,6 +845,7 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     ]);
     command.arg(&format);
     command.arg("--ffmpeg-location").arg(&ffmpeg);
+    proxy::for_child(&mut command);
     if speed_limit > 0 {
         command.arg("--limit-rate").arg(speed_limit.to_string());
     }
@@ -1022,6 +1035,10 @@ fn stream_download(job: &Job) -> Result<(), String> {
         return ytdlp_download(job);
     }
     let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
+    let proxied = proxy::url().is_some();
+    if proxy::is_socks() {
+        return Err("a stream cannot use a SOCKS5 proxy".into());
+    }
     // The size of a stream is not known before the end.
     job.total.store(0, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
@@ -1040,8 +1057,9 @@ fn stream_download(job: &Job) -> Result<(), String> {
         "-loglevel",
         "warning",
         "-protocol_whitelist",
-        "file,http,https,tcp,tls,crypto",
+        if proxied { "file,http,https,httpproxy,tcp,tls,crypto" } else { "file,http,https,tcp,tls,crypto" },
     ]);
+    proxy::for_child(&mut command);
     let mut header_block = String::new();
     for (name, value) in &job.headers {
         header_block.push_str(name);
@@ -1161,6 +1179,9 @@ struct Config {
     torrents: Option<torrents::Settings>,
     #[serde(default)]
     own_file_browser: Option<bool>,
+    /// 0.7.0
+    #[serde(default)]
+    more: Option<more::Settings>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1211,6 +1232,8 @@ struct App {
     tab: Tab,
     torrent_ui: torrent_ui::State,
     browser: files_ui::Browser,
+    /// 0.7.0
+    more: more::Settings,
     settings_open: bool,
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
@@ -1576,6 +1599,8 @@ impl App {
             .or_else(platform::default_download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         torrents::set_settings(config.torrents.unwrap_or_default());
+        let more = config.more.unwrap_or_default();
+        proxy::set(&more.proxy);
         let (api_tx, api_rx) = mpsc::channel();
         if api {
             start_api(api_tx);
@@ -1599,6 +1624,7 @@ impl App {
             filter: Filter::All,
             tab: Tab::Downloads,
             torrent_ui: Default::default(),
+            more,
             browser: files_ui::Browser::new(config.own_file_browser.unwrap_or(cfg!(target_os = "linux"))),
             settings_open: false,
             settings_tab: SettingsTab::General,
@@ -1645,7 +1671,10 @@ impl App {
     }
 
     pub(crate) fn apply_limits(&self) {
-        download::SPEED_LIMIT.store(self.speed_limit * 1024, Ordering::Relaxed);
+        let slow = self.more.slow.active().then_some(self.more.slow.limit * 1024);
+        let normal = self.speed_limit * 1024;
+        download::SPEED_LIMIT.store(slow.map_or(normal, |s| if normal == 0 { s } else { s.min(normal) }), Ordering::Relaxed);
+        more::SLOW_UPLOAD.store(slow.unwrap_or(0), Ordering::Relaxed);
         download::HOST_LIMIT.store(self.host_limit, Ordering::Relaxed);
     }
 
@@ -1665,6 +1694,7 @@ impl App {
             host_limit: Some(self.host_limit),
             torrents: Some(torrents::settings()),
             own_file_browser: Some(self.browser.own),
+            more: Some(self.more.clone()),
         };
         if let Ok(path) = config_path() {
             if let Some(parent) = path.parent() {
@@ -1693,32 +1723,40 @@ impl App {
             pimlog::warn(format!("Add refused: not a valid http(s) URL: {}", pimlog::short_url(&url)));
             return false;
         }
-        if !self.folder.is_dir() {
-            self.status = "The destination folder does not exist.".into();
-            pimlog::error(format!("Add refused: destination folder does not exist: {}", self.folder.display()));
-            return false;
-        }
         let ytdlp = is_ytdlp_url(&url);
         let stream = is_stream_url(&url) || ytdlp;
         let mut name = if ytdlp { youtube_name(&url) } else { filename_from_url(&url) };
         if stream {
             name = Path::new(&name).with_extension("mp4").display().to_string();
         }
-        let name = match download::reserve(&self.folder, &name) {
+        // 0.7.0: the folder for this type of file or this site. Made when it is not there yet.
+        let folder = self.more.folder_for(&name, &url, &self.folder);
+        if folder != self.folder && self.folder.is_dir() {
+            if let Err(error) = fs::create_dir_all(&folder) {
+                pimlog::error(format!("Folder {} could not be made: {error}", folder.display()));
+            }
+        }
+        if !folder.is_dir() {
+            self.status = "The destination folder does not exist.".into();
+            pimlog::error(format!("Add refused: destination folder does not exist: {}", folder.display()));
+            return false;
+        }
+        let name = match download::reserve(&folder, &name) {
             Ok(name) => name,
             Err(error) => {
                 self.status = format!("The download folder cannot be used: {}", short_reason(&error.to_string()));
-                pimlog::error(format!("Add refused: no file can be made in {}: {error}", self.folder.display()));
+                pimlog::error(format!("Add refused: no file can be made in {}: {error}", folder.display()));
                 return false;
             }
         };
         pimlog::info(format!(
             "Queued '{}' in {} (auto-start {})",
             name,
-            self.folder.display(),
+            folder.display(),
             if self.auto_start { "on" } else { "off" }
         ));
-        let job = Job::new(url, self.folder.clone(), name, self.connections, headers, stream, ytdlp, quality);
+        let mut job = Job::new(url, folder, name, self.connections, headers, stream, ytdlp, quality);
+        job.in_order = self.more.in_order && play::kind(&job.name).is_some();
         self.jobs.push(job);
         self.status = if self.auto_start { "Added to queue.".into() } else { "Added; auto-start is off.".into() };
         self.save_config();

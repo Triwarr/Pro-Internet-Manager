@@ -1,0 +1,34 @@
+name: v08 tmp
+on: { push: { branches: [v08arm] } }
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [macos-26] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libdbus-1-dev xvfb libgl1-mesa-dri libegl1 mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ffmpeg
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in Windows) choco install -y --no-progress ffmpeg;; Linux) sudo apt-get install -y ffmpeg;; macOS) A=arm64/1795207104_9.1; [ "$(uname -m)" = x86_64 ] && A=amd64/1795212433_9.1; mkdir -p "$HOME/ff"; curl -fsSL -o ff.zip "https://ffmpeg.martin-riedl.de/download/macos/$A/ffmpeg.zip"; unzip -q ff.zip -d "$HOME/ff"; rm ff.zip; echo "$HOME/ff" >> "$GITHUB_PATH";; esac
+      - run: cargo test --release --locked --manifest-path app/Cargo.toml
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - run: pip install selenium
+      - name: browser start
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          EXE=app/target/release/rust-download-manager; case "$RUNNER_OS" in Windows) EXE=$EXE.exe;; esac
+          RUN=; [ "$RUNNER_OS" = Linux ] && RUN="dbus-run-session -- xvfb-run -a"
+          $RUN python tests/browser_start.py $EXE --firefox
+      - name: log
+        if: always()
+        shell: bash
+        run: tail -60 "$APPDATA/Pro Internet Manager/logs/pim.log" "$HOME/.config/Pro Internet Manager/logs/pim.log" "$HOME/Library/Application Support/Pro Internet Manager/logs/pim.log" 2>/dev/null || true

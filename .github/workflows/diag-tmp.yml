@@ -22,8 +22,20 @@ jobs:
       - name: Build (release)
         run: cargo build --release --locked
       - run: |
-          rustc --version; nproc; ls -la ~/.config 2>/dev/null || true
           cargo test --release --locked --no-run
-          B=$(cargo test --release --locked --no-run 2>&1 | grep -oE "\(target[^)]*rust.download.manager[^)]*\)" | tr -d "()" | head -1); echo "BIN $B"; sha256sum "$B"
-          for i in 1 2 3 4 5; do $B torrents::tests::torrents > /tmp/o 2>&1 || true; echo "PLAIN $i $(grep -E 'test result' /tmp/o)"; done
-          for i in 1 2 3; do RUST_LOG=librqbit=trace $B torrents::tests::torrents --nocapture > /tmp/o 2>&1 || true; echo "LOG $i $(grep -E 'test result' /tmp/o)"; if grep -q FAILED /tmp/o; then grep -v "received:\|about to send" /tmp/o | cut -c1-420 | head -120; break; fi; done
+          cp target/release/build/rust-download-manager/*/out/rust_download_manager-???????????????? /tmp/t 2>/dev/null || cp "$(find target/release -name 'rust_download_manager-*' -type f -perm -u+x -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" /tmp/t
+          ls -la /tmp/t
+      - uses: actions/upload-artifact@v4
+        with: { name: t, path: /tmp/t }
+  many:
+    needs: build
+    strategy: { fail-fast: false, matrix: { n: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: t }
+      - run: |
+          chmod +x t; grep -m1 "model name" /proc/cpuinfo; ulimit -a | grep -E "open|locked"; ss -tlnp | grep 4587 || true
+          for i in 1 2 3; do ./t torrents::tests::torrents > o 2>&1 || true; echo "PLAIN $i $(grep -E 'test result' o)"; done
+          for i in 1 2; do RUST_LOG=librqbit=trace ./t torrents::tests::torrents --nocapture > o 2>&1 || true; echo "LOG $i $(grep -E 'test result' o)"; if grep -q FAILED o; then grep -v "received:\|about to send" o | cut -c1-420 | head -90; break; fi; done

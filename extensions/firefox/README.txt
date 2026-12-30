@@ -49,3 +49,8 @@ Restricted pages (about:, AMO) may block content scripts; allow the extension
 under about:addons -> Permissions & Data -> Run on sites with restrictions.
 
 Clean-room bridge; not copied IDM code or assets.
+
+Start the app when it is not running (add-on 0.4.0 with app 0.7.0 or newer):
+Settings of the extension > tick the box while the app runs. The browser then asks for the
+permission nativeMessaging. The app writes a small file that tells the browser where it is;
+unticking the box removes it.

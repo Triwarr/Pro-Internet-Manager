@@ -45,7 +45,7 @@ function size(bytes) {
 
 function info(job) {
   const parts = [job.status];
-  if (job.total) parts.push(job.progress < 100 ? size(job.done) + " of " + size(job.total) : size(job.total));
+  if (job.total) parts.push(job.done > 0 && job.state !== "done" ? size(job.done) + " of " + size(job.total) : size(job.total));
   if (job.state === "downloading" && job.speed) parts.push(size(job.speed) + "/s");
   if (job.state === "downloading" && job.eta) parts.push(job.eta);
   return parts.join(" · ");

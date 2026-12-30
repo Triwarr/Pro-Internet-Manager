@@ -37,8 +37,10 @@ implementation: no code, assets or branding from IDM or any other download manag
   download goes on where it stopped.
 - **Verify**: every part is checked, so a download is complete and correct or it ends with a clear error.
   Paste a SHA-256 checksum to be sure that it is the right file.
-- **Organize**: search, select several downloads, import a list of links, download at night, and let the
-  computer sleep or shut down when everything is finished.
+- **Watch while it downloads**: play a video or song right away, and jump to any place in it.
+- **From your phone**: add links, pause and follow downloads in the browser of your phone, at home and outside.
+- **Organize**: every type of file in its own folder, search, a list of links at once, feeds that add new torrents,
+  download at night, and let the computer sleep or shut down when everything is finished.
 - **Anywhere**: the same app on Windows, Linux and Mac, in four themes, with signed updates.
 
 ## Download
@@ -85,6 +87,18 @@ The downloads in these pictures are samples.
     <td valign="top"><img src="docs/screenshots/options-torrents.png" alt="Torrent options"><br><b>Torrent options</b>: sharing, upload speed, and which app opens magnet links</td>
   </tr>
   <tr>
+    <td valign="top"><img src="docs/screenshots/phone.png" alt="The page on a phone"><br><b>On your phone</b>: add, pause and follow downloads in its browser</td>
+    <td valign="top"><img src="docs/screenshots/options-phone.png" alt="Connect a phone"><br><b>Connect a phone</b>: scan a code that works once</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/rss-feeds.png" alt="RSS feeds"><br><b>RSS feeds</b>: new torrents that fit your words, added by themselves</td>
+    <td valign="top"><img src="docs/screenshots/options-folders.png" alt="Folders"><br><b>Folders</b>: by type of file, or for one website</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/options-connection.png" alt="Speed"><br><b>Speed</b>: limits, slow mode with daily hours, and playing while downloading</td>
+    <td valign="top"><img src="docs/screenshots/options-proxy.png" alt="Proxy"><br><b>Proxy</b>: HTTP or SOCKS5</td>
+  </tr>
+  <tr>
     <td valign="top"><img src="docs/screenshots/download-window.png" alt="Download window"><br><b>Download window</b>: progress, speed, time left, and what every connection is doing</td>
     <td valign="top"><img src="docs/screenshots/checksum.png" alt="SHA-256 check"><br><b>SHA-256 check</b>: paste the checksum from the website and see if the file is right</td>
   </tr>
@@ -97,7 +111,7 @@ The downloads in these pictures are samples.
     <td valign="top"><img src="docs/screenshots/options-scheduler.png" alt="Scheduler"><br><b>Scheduler</b>: download in a daily time window; sleep or shut down when the queue is finished</td>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/screenshots/options-connection.png" alt="Limits"><br><b>Limits</b>: connections per file and per server, and the total speed</td>
+    <td valign="top"><img src="docs/screenshots/link-copied.png" alt="Copied link"><br><b>Copied link</b>: the app offers to download it, when you switch that on</td>
     <td valign="top"><img src="docs/screenshots/options-browser-bridge.png" alt="Browser bridge"><br><b>Browser bridge</b>: connection status, and the steps for every browser</td>
   </tr>
   <tr>
@@ -125,12 +139,15 @@ The downloads in these pictures are samples.
 - Streams (HLS and DASH), except protected ones (DRM)
 - **Refresh download address**: when a link has expired (HTTP 401, 403 or 410), the app opens the page it came from,
   takes the new link and checks that it is the same file
+- **Play while downloading**: opens mpv, VLC or your own player; the part you want to see is fetched first
+- **Copied links**: the app can offer to download a link that you copy
 - **Import links**: paste a text or open a text file, and every link in it is found
 - An existing file is never replaced: the new one is called `name (2).zip`
 
 **Torrents**
 - Magnet links and `.torrent` files, from the browser, the file manager, the command line, or dropped on the window
 - Choose the files before the download, or later; files you don't want leave nothing on the disk
+- **RSS feeds**: new torrents that fit your words are added by themselves
 - Every part is checked. **Check files again** repairs what was damaged or deleted
 - Uploading stops when the download is finished; or keep sharing up to a ratio, or never upload
 - Limits for the speed down and up, the scheduler, and *sleep when finished* work for torrents too
@@ -141,6 +158,7 @@ The downloads in these pictures are samples.
 - Extension for Firefox-based browsers (signed by Mozilla) and for Chromium-based ones
 - A globe on pages with video or audio lists the sources, with type and quality
 - Right-click a link or magnet link: *Download with Pro Internet Manager*
+- Can **start the app** when it is not running
 - Your login for a site goes along with the download, and isn't kept afterwards
 
 **Safe files**
@@ -155,10 +173,19 @@ The downloads in these pictures are samples.
 - Clear finished downloads, failed ones, or both; delete their files too, if you tick that box
 - **File browser** in the app: open, rename and delete files, make folders, and choose where downloads go
 
+**Phone**
+- A web page for the browser of your phone: add links and magnet links, pause, resume, and see the progress
+- At home, or also from outside: the router can open the port by itself (UPnP). Works over Tailscale and other VPNs too
+- Off until you switch it on. Always encrypted (HTTPS), and every phone gets its own key with a code that works once
+- A phone can't delete anything, change options or see your files, and you can remove it at any time
+
 **Automatic**
+- **Folders**: every type of file in its own folder, with own rules for websites
+- **Slow mode**: with one click in the tray menu, or every day between two times
 - **Scheduler**: download in a daily time window
 - **When the queue finishes**: sleep or shut down, after a countdown that you can cancel
 - Limits for the total speed and for the connections per server
+- **Proxy**: HTTP or SOCKS5. What can't use it stops with an error; nothing goes around it
 - Start on login, and keep running in the system tray (the menu bar on a Mac)
 
 **Looks**
@@ -216,6 +243,9 @@ cd ProInternetManager-VERSION-linux-x86_64
 | `app/src/torrents.rs`, `torrent_ui.rs`, `default_app.rs` | Torrents: the engine (librqbit) and its files, the tab and windows, and opening magnet links from the system |
 | `app/src/files_ui.rs` | The file browser |
 | `app/src/queue.rs`, `refresh.rs`, `verify.rs` | The saved list; new links for expired ones; SHA-256 |
+| `app/src/play.rs`, `feeds.rs`, `more.rs`, `more_ui.rs` | Playing while downloading; RSS feeds; folders, slow mode and copied links; their windows and options |
+| `app/src/remote.rs`, `app/src/phone/` | Control from the phone: the small HTTPS server and its page |
+| `app/src/proxy.rs`, `native.rs` | The proxy; the browser starting the app |
 | `app/src/power.rs`, `import_ui.rs` | Sleep and shut down; importing links and the limits |
 | `app/src/main.rs`, `ui.rs`, `progress_ui.rs`, `extras_ui.rs` | The app and its state, the main window, the download window, and the Help and exit windows |
 | `app/src/theme.rs` | Themes and controls (egui) |
@@ -223,12 +253,14 @@ cd ProInternetManager-VERSION-linux-x86_64
 | `app/src/tray.rs`, `tray_linux.rs`, `tray_mac.rs`, `platform.rs`, `autostart.rs`, `paths.rs` | What differs per system |
 | `extensions/firefox/`, `extensions/chromium/` | The browser extension "Pro Internet Manager Bridge" |
 | `installer/`, `linux/`, `macos/` | Packages for the three systems. `installer/signatures/` has the public key and the signature of every release |
-| `docs/` | The [user guide](docs/USER-GUIDE.md), the pictures (`tests/screenshots_windows.ps1`) and the animation at the top (`docs/header/film.py`) |
+| `docs/` | The [user guide](docs/USER-GUIDE.md), the pictures (`tests/screenshots_windows.ps1`, `tests/screenshot_phone.py`) and the animation at the top (`docs/header/film.py`) |
 | `tests/` | Tests of the finished packages |
 
 **A download.** Every download has a folder `.pim/<uuid>/` with one file per connection and a manifest (size, ETag, Last-Modified, ranges). Resuming uses `If-Range`, checks `Content-Range` exactly and compares the last bytes on disk with the server; if anything differs the download starts again from byte 0. The file gets its name only when every part is complete and written to the disk.
 
-**A torrent.** The engine writes to numbered files in the same `.pim/<uuid>/` folder and never sees a real name; names from a torrent are made safe first. When all chosen files are complete and checked, they get their names. `app/vendor/` has one small library of the engine with a fix for computers without IPv6.
+**A torrent.** The engine writes to numbered files in the same `.pim/<uuid>/` folder and never sees a real name; names from a torrent are made safe first. When all chosen files are complete and checked, they get their names. `app/vendor/` has one small library of the engine with two changes: it works on computers without IPv6, and it does not use UDP trackers when there is a proxy.
+
+**The phone.** `remote.rs` is a small HTTPS server (port 18543) with a certificate that is made on your computer. A phone sends a code (128 bits, once, 10 minutes) and gets its own key (256 bits); only a SHA-256 of that key is saved. Without the option *Also from outside my home*, connections from public addresses are refused. Five wrong keys lock an address out for 15 minutes.
 
 **An update.** At every start the app reads the releases of this repository and offers the newest one (tag `v<version>`) that has a file for its system. The small update files (`-patch.zip` for Windows, `-update.zip` for Linux and Mac) are installed by the app itself; without one it downloads the Setup, tar.gz or dmg. `SHA256SUMS.txt` must have a valid Ed25519 signature, see [`installer/signatures`](installer/signatures/README.md). For your own fork, set `PIM_VERSION_URL` to `https://api.github.com/repos/<owner>/<repo>/releases` and `PIM_UPDATE_KEY` to your own public key (hex) when you build.
 
@@ -237,6 +269,9 @@ cd ProInternetManager-VERSION-linux-x86_64
 - Streams (HLS and DASH) can't continue halfway: after a pause they start again.
 - Protected videos (DRM) can't be downloaded.
 - Torrents: magnet links that are only for BitTorrent v2 don't work yet, and tying torrents to one connection isn't possible on Windows.
+- With a proxy: torrents need SOCKS5 (they then find fewer people), and streams need HTTP.
+- Copied links: on GNOME with Wayland the app only sees them while its window is active.
+- The phone page shows a warning about the certificate once, because it isn't from a paid company.
 - The app needs a graphical screen (X11 or Wayland); it has no text-only mode.
 - The total speed limit doesn't apply to streams, and YouTube downloads take a change over at their next start.
 - Logins aren't saved. After a restart, a site that needs one may ask for a new link.

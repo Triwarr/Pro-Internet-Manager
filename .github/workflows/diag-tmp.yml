@@ -38,4 +38,4 @@ jobs:
       - run: |
           chmod +x t; grep -m1 "model name" /proc/cpuinfo; ulimit -a | grep -E "open|locked"; ss -tlnp | grep 4587 || true
           for i in 1 2 3; do ./t torrents::tests::torrents > o 2>&1 || true; echo "PLAIN $i $(grep -E 'test result' o)"; done
-          for i in 1 2; do RUST_LOG=librqbit=trace ./t torrents::tests::torrents --nocapture > o 2>&1 || true; echo "LOG $i $(grep -E 'test result' o)"; if grep -q FAILED o; then grep -v "received:\|about to send" o | cut -c1-420 | head -90; break; fi; done
+          for i in 1 2; do RUST_LOG=librqbit=trace ./t torrents::tests::torrents --nocapture > o 2>&1 || true; echo "LOG $i $(grep -E 'test result' o)"; if grep -q FAILED o; then grep -aE "^20" o | grep -v "received:\|about to send\|speed_est" | cut -c12-600 | head -130; grep -m1 flags /proc/cpuinfo; break; fi; done

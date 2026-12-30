@@ -247,6 +247,22 @@ async function notify(title, message) {
   }
 }
 
+// 0.4.0: "Start the app when it is not running" (optional permission nativeMessaging). The browser
+// starts a small copy of the app, which starts the app itself and answers when it is ready.
+const NATIVE_HOST = "io.github.triwarr.pro_internet_manager";
+let starting = null;
+async function startApp() {
+  const stored = await chrome.storage.local.get({ startApp: false });
+  if (!stored.startApp || !chrome.runtime.sendNativeMessage) return false;
+  if (!starting) {
+    starting = chrome.runtime.sendNativeMessage(NATIVE_HOST, { start: true })
+      .then(answer => Boolean(answer && answer.ok))
+      .catch(error => { console.warn("The app could not be started", error); return false; })
+      .finally(() => { starting = null; });
+  }
+  return starting;
+}
+
 async function send(url, tab, quality, referrer) {
   // 0.3.6: magnet links too (app 0.6.0 or newer).
   const magnet = /^magnet:\?/i.test(url);
@@ -257,11 +273,19 @@ async function send(url, tab, quality, referrer) {
   const headers = magnet ? {} : await headersFor(url, tab, referrer);
   const payload = { url, headers };
   if (Number.isFinite(Number(quality)) && quality) payload.quality = Number(quality);
-  const response = await fetch("http://127.0.0.1:" + settings.apiPort + "/add", {
+  const post = () => fetch("http://127.0.0.1:" + settings.apiPort + "/add", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
+  let response;
+  try {
+    response = await post();
+  } catch (error) {
+    // Nobody answers: start the app when the user switched that on (Bridge settings).
+    if (!(await startApp())) throw new Error("Pro Internet Manager is not running");
+    response = await post();
+  }
   if (!response.ok) {
     throw new Error("Download Manager answered " + response.status);
   }

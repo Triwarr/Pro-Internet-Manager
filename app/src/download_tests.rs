@@ -303,7 +303,7 @@ fn leftovers_of_another_download() {
     let third = job(&folder, server.url("left.bin"), 4);
     let dir = make_work_dir(&third).unwrap();
     let validators = Validators { etag: server.site.lock().unwrap().etag.clone(), last_modified: None };
-    Manifest { url: third.url.clone(), total: body.len() as u64, validators, segments: split_ranges(body.len() as u64, 4) }.save(&dir).unwrap();
+    Manifest { url: third.url.clone(), total: body.len() as u64, validators, segments: split_ranges(body.len() as u64, 4), in_order: false }.save(&dir).unwrap();
     fs::write(dir.join("part1"), vec![0u8; 500_000]).unwrap();
     start(&third);
     assert_done(&third, &body);
@@ -530,4 +530,54 @@ fn names() {
     assert_eq!([(); 3].map(|_| reserve(&folder.0, "a.b").unwrap()), ["a.b", "a (2).b", "a (3).b"]);
     let ids: std::collections::HashSet<String> = (0..1000).map(|_| new_uuid()).collect();
     assert!(ids.len() == 1000 && ids.iter().all(|id| id.len() == 36 && &id[14..15] == "4" && "89ab".contains(&id[19..20])));
+}
+
+#[test]
+fn in_order_and_played_meanwhile() {
+    let _turn = turn();
+    let folder = Folder::new();
+    let body = bytes(41, 60 * MB);
+    let server = Server::new(slow(body.clone()));
+    let mut job = job(&folder, server.url("film.mp4"), 4);
+    job.in_order = true;
+    start(&job);
+    wait(&job, |j| j.total.load(Ordering::Relaxed) > 0 && !j.segments().is_empty());
+    assert_eq!(job.segments().len(), 15);
+    let address = crate::play::address(&job).unwrap();
+    let get = |range: String| {
+        let response = reqwest::blocking::Client::builder().timeout(None).build().unwrap().get(&address).header("Range", range).send().unwrap();
+        assert_eq!((response.status().as_u16(), response.headers()["content-type"].to_str().unwrap()), (206, "video/mp4"));
+        response.bytes().unwrap()
+    };
+    // The end of the file, as players ask for it first: long before the download is there.
+    let from = body.len() - 1000;
+    assert!(get(format!("bytes={from}-"))[..] == body[from..]);
+    assert_eq!(job.status(), Status::Downloading);
+    assert!(job.done.load(Ordering::Relaxed) < 50 * MB as u64, "the end was fetched first");
+    // The complete file, faster than the download; also over the moment that it is finished.
+    assert!(get("bytes=0-".into())[..] == body[..]);
+    assert_done(&job, &body);
+    // Four at a time; the server can still be closing the ones before.
+    assert!(server.most.load(Ordering::SeqCst) <= 8);
+    assert!(get("bytes=5000-5999".into())[..] == body[5000..6000]);
+    // Nobody without the address gets anything.
+    let other = format!("{}/x.mp4", address.rsplit_once('/').unwrap().0);
+    assert_eq!(reqwest::blocking::get(other).unwrap().status().as_u16(), 404);
+}
+
+#[test]
+fn in_order_continues_after_a_pause() {
+    let _turn = turn();
+    let folder = Folder::new();
+    let body = bytes(42, 30 * MB);
+    let server = Server::new(slow(body.clone()));
+    let mut job = job(&folder, server.url("film.mkv"), 3);
+    job.in_order = true;
+    for part in [4, 11] {
+        part_then_pause(&job, part * MB as u64);
+        assert_eq!(ended(&job), Status::Paused);
+    }
+    start(&job);
+    assert_done(&job, &body);
+    assert_eq!(folder.files(), ["film.mkv"]);
 }

@@ -129,11 +129,14 @@ impl App {
         egui::Grid::new("torrent_address").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             field_label(ui, "Link");
             ui.horizontal(|ui| {
-                let w = (ui.available_width() - 244.0).max(180.0);
+                let w = (ui.available_width() - 330.0).max(180.0);
                 let edit = ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut self.torrent_ui.url).id(egui::Id::unique("pim_torrent")).hint_text("magnet:?xt=\u{2026} or https://example.com/file.torrent").margin(vec2(10.0, 7.0)));
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.add_sized([106.0, 32.0], button_widget("Open file\u{2026}", false, 13.0)).on_hover_text("Open a .torrent file").clicked() {
                     self.browse(files_ui::Purpose::Torrent);
+                }
+                if ui.add_sized([78.0, 32.0], button_widget("RSS\u{2026}", false, 13.0)).on_hover_text("Feeds that add new torrents").clicked() {
+                    self.feeds.open = true;
                 }
                 if ui.add_sized([124.0, 32.0], button_widget("Add torrent", true, 13.0)).clicked() || (enter && !self.torrent_ui.url.trim().is_empty()) {
                     self.add_torrent_clicked();
@@ -158,6 +161,39 @@ impl App {
             });
             ui.end_row();
         });
+        self.waiting_rows(ui);
+    }
+
+    /// Torrents from a feed or a phone that are not in the list yet.
+    fn waiting_rows(&mut self, ui: &mut egui::Ui) {
+        const SHOWN: usize = 3;
+        let (mut again, mut remove) = (None, None);
+        for (index, entry) in self.waiting.list.iter().enumerate().take(SHOWN) {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                icon(ui.painter(), if entry.error.is_some() { Icon::Alert } else { Icon::Magnet }, r, ACCENT());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_sized([72.0, 24.0], button_widget("Remove", false, 12.0)).clicked() {
+                        remove = Some(index);
+                    }
+                    if entry.error.is_some() && ui.add_sized([72.0, 24.0], button_widget("Try now", false, 12.0)).clicked() {
+                        again = Some(index);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(format!("{}  \u{2014}  {}", entry.name, entry.state())).size(12.5).color(TEXT2())).truncate());
+                    });
+                });
+            });
+        }
+        if self.waiting.list.len() > SHOWN {
+            ui.label(RichText::new(format!("and {} more waiting", self.waiting.list.len() - SHOWN)).size(12.0).color(DIM()));
+        }
+        if let Some(index) = again {
+            self.try_waiting_now(index);
+        }
+        if let Some(index) = remove {
+            self.forget_waiting(index);
+        }
     }
 
     /// Button "Add torrent": the link in the field, or else a file.
@@ -207,7 +243,7 @@ impl App {
             source,
             step: Arc::new(Mutex::new(Step::Notice)),
             cancel: Default::default(),
-            folder: self.folder.display().to_string(),
+            folder: String::new(),
             chosen: Vec::new(),
             filter: String::new(),
             edit: None,
@@ -292,9 +328,15 @@ impl App {
                         });
                     }
                     Step::Ready(found) => {
+                        // The folder for this type of file (Options > Folders).
+                        if adding.folder.is_empty() && adding.chosen.is_empty() {
+                            adding.folder = self.more.folder_for_torrent(found, &self.folder).display().to_string();
+                        }
                         let edit = adding.edit;
                         let known = self.jobs.iter().any(|j| j.torrent.as_ref().is_some_and(|t| t.hash == found.hash) && Some(j.id) != edit);
-                        let (a, c, b) = file_choice(ui, found, &mut adding, known);
+                        // The folder for this type of file does not have to be there yet.
+                        let ruled = self.folder.is_dir() && std::path::Path::new(adding.folder.trim()) == self.more.folder_for_torrent(found, &self.folder);
+                        let (a, c, b) = file_choice(ui, found, &mut adding, known, ruled);
                         (add, close, browse) = (a, c, b);
                     }
                 }
@@ -329,6 +371,9 @@ impl App {
                 return;
             }
             let folder = PathBuf::from(adding.folder.trim());
+            if folder != self.folder && self.folder.is_dir() && folder == self.more.folder_for_torrent(found, &self.folder) {
+                let _ = fs::create_dir_all(&folder);
+            }
             match torrents::new_job(found, chosen, &folder) {
                 Ok(job) => {
                     pimlog::info(format!("Torrent queued: '{}' in {}, {} of {} files", job.name, folder.display(), job.torrent.as_ref().map_or(0, |t| t.chosen.len()), found.files.len()));
@@ -522,7 +567,7 @@ impl App {
 }
 
 /// The list of files with a check box for each; returns (add, cancel, browse).
-fn file_choice(ui: &mut egui::Ui, found: &Found, adding: &mut Adding, known: bool) -> (bool, bool, bool) {
+fn file_choice(ui: &mut egui::Ui, found: &Found, adding: &mut Adding, known: bool, ruled: bool) -> (bool, bool, bool) {
     let real = |i: usize| !found.files[i].padding;
     if adding.chosen.len() != found.files.len() {
         adding.chosen = (0..found.files.len()).map(real).collect();
@@ -591,7 +636,7 @@ fn file_choice(ui: &mut egui::Ui, found: &Found, adding: &mut Adding, known: boo
             browse = ui.add_sized([92.0, 30.0], button_widget("Browse", false, 13.0)).clicked();
         });
     }
-    let folder = std::path::Path::new(adding.folder.trim()).is_dir() || crate::autostart::is_demo();
+    let folder = ruled || std::path::Path::new(adding.folder.trim()).is_dir() || crate::autostart::is_demo();
     let problem = if known {
         "This torrent is already in the list."
     } else if !folder {
@@ -626,6 +671,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, job: &Job, actions: &mut Vec<(u64, &'stati
     item(ui, matches!(status, Status::Paused | Status::Queued), "Resume", "start");
     item(ui, status == Status::Downloading, "Pause", "pause");
     item(ui, status == Status::Error, "Retry", "retry");
+    item(ui, crate::play::possible(job), "Play while downloading", "play");
     item(ui, status == Status::Done && !torrent.is_sharing(), "Share with others", "share");
     item(ui, torrent.is_sharing(), "Stop sharing", "unshare");
     ui.separator();

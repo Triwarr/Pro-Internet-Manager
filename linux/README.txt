@@ -1,12 +1,12 @@
-Pro Internet Manager 0.6.0 for Linux (x86_64) - by Triwar Design
+Pro Internet Manager 0.7.0 for Linux (x86_64) - by Triwar Design
 ================================================================
 
 Made for CachyOS / Arch with KDE Plasma. Should work on other modern x86_64
 distributions too (glibc 2.39 or newer). Tested on Ubuntu 24.04 (X11).
 
 Install (recommended, no root needed)
-  tar -xzf ProInternetManager-0.6.0-linux-x86_64.tar.gz
-  cd ProInternetManager-0.6.0-linux-x86_64
+  tar -xzf ProInternetManager-0.7.0-linux-x86_64.tar.gz
+  cd ProInternetManager-0.7.0-linux-x86_64
   ./install.sh
 Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
 install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an
@@ -38,10 +38,13 @@ Linux notes
   Options > Torrents makes it the default.
 - File browser: the app has its own (View > File browser), so no file manager is needed. The
   app does need a graphical screen (X11 or Wayland).
+- Phone (Options > Phone): a firewall must let it in, for example: sudo ufw allow 18543/tcp
+- Links that you copy (Options > General): works on X11 and on KDE Plasma (Wayland). GNOME on
+  Wayland only lets the app see them while its window is active.
 - Only one copy runs at a time; starting it again brings the running window to the front.
 
 Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
-- Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser bridge >
+- Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser extension >
   install the signed add-on from addons.mozilla.org.
 - Chromium, Chrome, Brave, Vivaldi: open chrome://extensions, turn on Developer mode,
   "Load unpacked" and choose the chromium-extension folder in the install folder.

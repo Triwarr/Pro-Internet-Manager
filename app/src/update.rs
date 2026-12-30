@@ -352,7 +352,7 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
 }
 
 fn client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    crate::proxy::builder()?
         .user_agent(format!("ProInternetManager/{APP_VERSION}"))
         .redirect(reqwest::redirect::Policy::limited(10))
         .connect_timeout(Duration::from_secs(10))

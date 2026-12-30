@@ -1,6 +1,6 @@
 [package]
 name = "rust-download-manager"
-version = "0.6.0"
+version = "0.7.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 
@@ -10,7 +10,7 @@ eframe = "0.37"
 egui = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "socks"] }
 rfd = "0.17"
 chrono = "0.4"
 sha2 = "0.10"
@@ -19,6 +19,13 @@ raw-window-handle = "0.6"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 anyhow = "1"
+librqbit-tracker-comms = "=9.1.0"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+igd-next = "0.18"
+qrcodegen = "1.8"
+roxmltree = "0.21"
+network-interface = "2"
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
@@ -43,3 +50,4 @@ lto = "thin"
 # IPv4 fallback, see vendor/README.md.
 [patch.crates-io]
 librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
+librqbit = { path = "vendor/librqbit" }

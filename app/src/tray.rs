@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowExW,
     GetCursorPos, GetMessageW, GetSystemMetrics, IsIconic, IsWindowVisible, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW,
     AllowSetForegroundWindow, RegisterWindowMessageW, SetForegroundWindow, ShowWindowAsync, TrackPopupMenu, TranslateMessage, HWND_MESSAGE, IMAGE_ICON,
-    LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, SW_RESTORE, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD,
+    LR_DEFAULTCOLOR, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, SW_RESTORE, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     WNDCLASSW,
 };
@@ -42,6 +42,7 @@ const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
 const CMD_OPEN: usize = 1;
 const CMD_EXIT: usize = 2;
+const CMD_SLOW: usize = 3;
 
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -217,6 +218,9 @@ fn delete_icon(hwnd: HWND) {
     ICON_ADDED.store(false, Ordering::SeqCst);
 }
 
+/// The menu is made again every time it opens.
+pub fn refresh() {}
+
 fn show_menu(hwnd: HWND) {
     unsafe {
         let menu = CreatePopupMenu();
@@ -227,6 +231,9 @@ fn show_menu(hwnd: HWND) {
         let open = wide("Open Pro Internet Manager");
         let exit = wide("Exit");
         AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
+        let slow = wide("Slow mode");
+        let checked = if crate::more::SLOW_NOW.load(Ordering::SeqCst) { MF_CHECKED } else { 0 };
+        AppendMenuW(menu, MF_STRING | checked, CMD_SLOW, slow.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
         let mut point = POINT { x: 0, y: 0 };
@@ -240,6 +247,12 @@ fn show_menu(hwnd: HWND) {
             CMD_OPEN => {
                 crate::pimlog::info("Tray menu: Open Pro Internet Manager");
                 show_main();
+            }
+            CMD_SLOW => {
+                crate::more::SLOW_CLICKED.store(true, Ordering::SeqCst);
+                if let Some(ctx) = CTX.get() {
+                    ctx.request_repaint();
+                }
             }
             CMD_EXIT => {
                 crate::pimlog::info("Tray menu: Exit requested");

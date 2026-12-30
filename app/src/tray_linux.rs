@@ -165,6 +165,13 @@ impl ksni::Tray for PimTray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Slow mode".into(),
+                checked: crate::more::SLOW_NOW.load(Ordering::SeqCst),
+                activate: Box::new(|_| slow_clicked()),
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: "Exit".into(),
@@ -229,6 +236,24 @@ fn try_spawn(first: bool) -> bool {
             false
         }
     }
+}
+
+fn slow_clicked() {
+    crate::more::SLOW_CLICKED.store(true, Ordering::SeqCst);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// The menu shows something else now (slow mode).
+pub fn refresh() {
+    std::thread::spawn(|| {
+        if let Ok(slot) = HANDLE.lock() {
+            if let Some(handle) = slot.as_ref() {
+                handle.update(|_| {});
+            }
+        }
+    });
 }
 
 /// Remove the tray icon.

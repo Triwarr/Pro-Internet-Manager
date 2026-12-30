@@ -31,6 +31,8 @@ const MANIFEST: &str = "manifest.json";
 const OVERLAP: u64 = 16 * 1024;
 /// Smaller files use one connection.
 const SPLIT_FROM: u64 = 1_000_000;
+/// Smallest part when a file is fetched from front to back.
+const SMALL_PART: u64 = 2 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -389,6 +391,9 @@ pub(crate) struct Manifest {
     pub validators: Validators,
     /// Start and end (exclusive) of every part; an end of 0 = unknown.
     pub segments: Vec<(u64, u64)>,
+    /// 0.7.0: many small parts that are fetched from front to back, for watching meanwhile.
+    #[serde(default)]
+    pub in_order: bool,
 }
 
 impl Manifest {
@@ -412,11 +417,11 @@ impl Manifest {
     }
 }
 
-fn part_path(dir: &Path, index: usize) -> PathBuf {
+pub(crate) fn part_path(dir: &Path, index: usize) -> PathBuf {
     dir.join(format!("part{index}"))
 }
 
-fn size_of(path: &Path) -> u64 {
+pub(crate) fn size_of(path: &Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
@@ -427,6 +432,13 @@ pub(crate) fn on_disk(job: &Job) -> (u64, u64) {
         Some(m) => ((0..m.segments.len()).map(|i| size_of(&part_path(&dir, i))).sum(), m.total),
         None => (0, 0),
     }
+}
+
+/// The next part to fetch: the first one from where the player is, or else the first one at all.
+fn next_part(todo: &Mutex<Vec<usize>>, segments: &[Segment], play_from: u64) -> Option<usize> {
+    let mut todo = todo.lock().unwrap_or_else(|e| e.into_inner());
+    let at = todo.iter().position(|i| segments[*i].start + segments[*i].len > play_from).unwrap_or(0);
+    (!todo.is_empty()).then(|| todo.remove(at))
 }
 
 fn split_ranges(total: u64, count: usize) -> Vec<(u64, u64)> {
@@ -529,8 +541,10 @@ fn run(job: &Job, client: &Client, dir: &Path, single: bool) -> Result<Run, Stri
         None => {
             let total = probe.len.unwrap_or(0);
             let several = !single && probe.ranges && total > SPLIT_FROM && job.connections > 1;
-            let segments = if several { split_ranges(total, job.connections) } else { vec![(0, total)] };
-            let manifest = Manifest { url: job.url.clone(), total, validators: probe.validators, segments };
+            let in_order = several && job.in_order;
+            let parts = if in_order { (total / (total / 64).clamp(2 * SMALL_PART, 64 * 1024 * 1024)).max(job.connections as u64) as usize } else { job.connections };
+            let segments = if several { split_ranges(total, parts) } else { vec![(0, total)] };
+            let manifest = Manifest { url: job.url.clone(), total, validators: probe.validators, segments, in_order };
             manifest.save(dir)?;
             manifest
         }
@@ -550,13 +564,25 @@ fn run(job: &Job, client: &Client, dir: &Path, single: bool) -> Result<Run, Stri
     let results: Vec<Result<(), Stop>> = if !resume && segments.len() == 1 {
         vec![shared.whole(&segments[0])]
     } else {
+        // In order: a few connections take the next part each time. Otherwise one for every part.
+        let connections = if manifest.in_order { job.connections.min(segments.len()) } else { segments.len() };
+        let todo = Mutex::new((0..segments.len()).collect::<Vec<usize>>());
         // All connections end before anything else happens with the parts.
         std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..segments.len()).map(|i| {
-                let (shared, seg) = (&shared, &segments[i]);
-                scope.spawn(move || shared.part(i, seg))
+            let threads: Vec<_> = (0..connections).map(|_| {
+                let (shared, segments, todo) = (&shared, &segments, &todo);
+                scope.spawn(move || {
+                    let mut results = Vec::new();
+                    while let Some(i) = next_part(todo, segments, job.play_from.load(Ordering::Relaxed)) {
+                        results.push(shared.part(i, &segments[i]));
+                        if results.last().is_some_and(Result::is_err) {
+                            break;
+                        }
+                    }
+                    results
+                })
             }).collect();
-            threads.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(Stop::Failed("a connection stopped unexpectedly".into())))).collect()
+            threads.into_iter().flat_map(|t| t.join().unwrap_or_else(|_| vec![Err(Stop::Failed("a connection stopped unexpectedly".into()))])).collect()
         })
     };
     let mut failed = None;
@@ -669,7 +695,7 @@ impl Shared<'_> {
         }
         // This answer decides: a HEAD can be wrong.
         let total = response.content_length().unwrap_or(0);
-        let manifest = Manifest { url: self.job.url.clone(), total, validators: Validators::of(response.headers()), segments: vec![(0, total)] };
+        let manifest = Manifest { url: self.job.url.clone(), total, validators: Validators::of(response.headers()), segments: vec![(0, total)], in_order: false };
         manifest.save(self.dir).map_err(Stop::Failed)?;
         self.job.total.store(total, Ordering::Relaxed);
         pimlog::info(format!("HTTP {status} for '{}' (content-length {total})", self.job.name));

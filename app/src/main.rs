@@ -47,14 +47,21 @@ mod default_app;
 mod download;
 mod extras_ui;
 mod files_ui;
+mod feeds;
+mod more;
+mod more_ui;
+mod native;
 mod import_ui;
 mod paths;
 mod pimlog;
 mod platform;
+mod play;
 mod power;
 mod progress_ui;
+mod proxy;
 mod queue;
 mod refresh;
+mod remote;
 mod theme;
 mod torrent_ui;
 mod torrents;
@@ -69,6 +76,7 @@ mod tray;
 mod ui;
 mod update;
 mod verify;
+mod waiting;
 mod ytdlp_update;
 
 use download::{filename_from_url, http_download};
@@ -137,6 +145,9 @@ struct Job {
     uuid: String,
     /// 0.6.0: the torrent, for a torrent or magnet link.
     torrent: Option<Arc<torrents::Torrent>>,
+    /// 0.7.0: fetch the parts from front to back, and where a player reads now.
+    in_order: bool,
+    play_from: Arc<AtomicU64>,
 }
 
 /// 0.3.0: one connection of a download: its byte range and live state.
@@ -202,6 +213,8 @@ impl Job {
             expected: Default::default(),
             uuid: download::new_uuid(),
             torrent: None,
+            in_order: false,
+            play_from: Default::default(),
         }
     }
 
@@ -426,9 +439,20 @@ fn human_time(seconds: u64) -> String {
 }
 
 /// 0.2.2: one short line for the row (the complete yt-dlp / ffmpeg / HTTP text stays in pim.log).
+/// Put in front of an error when it happened with a proxy: the row keeps that reason later.
+const THROUGH_PROXY: &str = "[through the proxy]";
+
+fn tagged(error: String) -> String {
+    if proxy::url().is_some() && error.to_ascii_lowercase().contains("error sending request") { format!("{THROUGH_PROXY} {error}") } else { error }
+}
+
 fn short_reason(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    let known: [(&[&str], &str); 22] = [
+    let known: [(&[&str], &str); 26] = [
+        (&["a stream cannot use a socks5 proxy"], "Streams need an HTTP proxy, not SOCKS5"),
+        (&["torrents need a socks5 proxy"], "Torrents need a SOCKS5 proxy"),
+        (&["proxy authentication", "407 proxy", "http 407"], "The proxy asks for a login"),
+        (&["proxy", "socks"], "The proxy does not answer, check Options > Proxy"),
         (&["network connection \""], "The chosen network (VPN) is not available"),
         (&["already in the list"], "This torrent is already in the list"),
         (&["sign in to confirm", "confirm you\u{2019}re not a bot", "confirm you're not a bot"], "YouTube asks to sign in (cookies needed)"),
@@ -442,7 +466,7 @@ fn short_reason(error: &str) -> String {
         (&["http error 404", "404 not found", "http 404"], "Not found on the server (HTTP 404)"),
         (&["http error 429", "too many requests"], "Too many requests (HTTP 429), try later"),
         (&["timed out", "timeout"], "Connection timed out"),
-        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo"], "Could not connect to the server"),
+        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo", "error sending request"], "Can't reach the website"),
         (&["destination already exists"], "File already exists in the folder"),
         (&[concat!(exe!("yt-dlp"), " not found")], concat!(exe!("yt-dlp"), " is missing")),
         (&[concat!(exe!("ffmpeg"), " is required"), concat!(exe!("ffmpeg"), " not found")], concat!(exe!("ffmpeg"), " is missing")),
@@ -452,6 +476,9 @@ fn short_reason(error: &str) -> String {
         (&["bytes instead of", "the connection ended after"], "The file did not arrive completely, try again"),
         (&["connection lost"], "The connection was lost, try again"),
     ];
+    if lower.contains(THROUGH_PROXY) {
+        return "No connection, check Options > Proxy".into();
+    }
     for (needles, text) in known {
         if needles.iter().any(|n| lower.contains(n)) {
             return text.to_string();
@@ -480,7 +507,7 @@ fn short_reason(error: &str) -> String {
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    proxy::builder()?
         .user_agent("RustDownloadManager/0.1")
         .redirect(reqwest::redirect::Policy::limited(10))
         .timeout(Duration::from_secs(60))
@@ -567,7 +594,7 @@ fn start(job: &Job) {
                 ));
                 // Paused or started again in the meantime: this error is not of interest any more.
                 if current() {
-                    job.set_error(error);
+                    job.set_error(tagged(error));
                     if job.fail(epoch) {
                         job.end_segments(SEG_FAILED);
                     }
@@ -833,6 +860,12 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     ]);
     command.arg(&format);
     command.arg("--ffmpeg-location").arg(&ffmpeg);
+    proxy::for_child(&mut command);
+    if proxy::is_socks() {
+        // ffmpeg ignores a SOCKS proxy: yt-dlp downloads by itself, live streams are left out, and
+        // when ffmpeg is asked anyway it may only read files.
+        command.args(["--downloader", "native", "--match-filter", "!is_live", "--downloader-args", "ffmpeg_i:-protocol_whitelist file,pipe,crypto,data"]);
+    }
     if speed_limit > 0 {
         command.arg("--limit-rate").arg(speed_limit.to_string());
     }
@@ -1022,6 +1055,10 @@ fn stream_download(job: &Job) -> Result<(), String> {
         return ytdlp_download(job);
     }
     let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
+    let proxied = proxy::url().is_some();
+    if proxy::is_socks() {
+        return Err("a stream cannot use a SOCKS5 proxy".into());
+    }
     // The size of a stream is not known before the end.
     job.total.store(0, Ordering::Relaxed);
     job.done.store(0, Ordering::Relaxed);
@@ -1040,8 +1077,9 @@ fn stream_download(job: &Job) -> Result<(), String> {
         "-loglevel",
         "warning",
         "-protocol_whitelist",
-        "file,http,https,tcp,tls,crypto",
+        if proxied { "file,http,https,httpproxy,tcp,tls,crypto" } else { "file,http,https,tcp,tls,crypto" },
     ]);
+    proxy::for_child(&mut command);
     let mut header_block = String::new();
     for (name, value) in &job.headers {
         header_block.push_str(name);
@@ -1161,6 +1199,9 @@ struct Config {
     torrents: Option<torrents::Settings>,
     #[serde(default)]
     own_file_browser: Option<bool>,
+    /// 0.7.0
+    #[serde(default)]
+    more: Option<more::Settings>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1188,6 +1229,9 @@ enum SettingsTab {
     Scheduler,
     Streams,
     Torrents,
+    Folders,
+    Proxy,
+    Phone,
     Firefox,
     About,
 }
@@ -1195,6 +1239,8 @@ enum SettingsTab {
 struct App {
     jobs: Vec<Job>,
     url: String,
+    /// The link in the box was not accepted.
+    url_error: bool,
     folder: PathBuf,
     folder_text: String,
     connections: usize,
@@ -1211,6 +1257,11 @@ struct App {
     tab: Tab,
     torrent_ui: torrent_ui::State,
     browser: files_ui::Browser,
+    /// 0.7.0
+    more: more::Settings,
+    more_ui: more_ui::State,
+    feeds: feeds::Feeds,
+    waiting: waiting::Waiting,
     settings_open: bool,
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
@@ -1488,6 +1539,27 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
         respond(&mut stream, 200, &theme::ping_json(), &origin, "application/json");
         return;
     }
+    // 0.7.0: is the app there? (native.rs)
+    if method == "GET" && path == "/version" {
+        respond(&mut stream, 200, &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }).to_string(), &origin, "application/json");
+        return;
+    }
+    // 0.7.0: the option "start the app" of the extension.
+    if method == "POST" && path == "/native" {
+        let on = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get("on").and_then(|v| v.as_bool()));
+        let (status, answer) = match (&origin, on) {
+            (Some(origin), Some(on)) => match native::set(origin, on) {
+                Ok(()) => (200, serde_json::json!({ "ok": true })),
+                Err(error) => {
+                    pimlog::error(format!("Start from the browser: {error}"));
+                    (500, serde_json::json!({ "ok": false, "error": error }))
+                }
+            },
+            _ => (400, serde_json::json!({ "ok": false })),
+        };
+        respond(&mut stream, status, &answer.to_string(), &origin, "application/json");
+        return;
+    }
     if method == "POST" && path == "/add" {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
             pimlog::warn("API /add: invalid JSON (400)");
@@ -1568,7 +1640,7 @@ impl App {
 
     /// `api = false` is used by the `--demo` preview (no local API, no port 18500).
     fn build(api: bool) -> Self {
-        let config = load_config();
+        let (config, unread) = load_config();
         let folder = config
             .folder
             .filter(|p| !p.is_empty())
@@ -1576,6 +1648,11 @@ impl App {
             .or_else(platform::default_download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         torrents::set_settings(config.torrents.unwrap_or_default());
+        let mut more = config.more.unwrap_or_default();
+        if api {
+            more.proxy.password = proxy::load_password();
+        }
+        proxy::set(&more.proxy);
         let (api_tx, api_rx) = mpsc::channel();
         if api {
             start_api(api_tx);
@@ -1585,6 +1662,7 @@ impl App {
         Self {
             jobs: Vec::new(),
             url: String::new(),
+            url_error: false,
             folder_text: folder.display().to_string(),
             folder,
             connections: config.connections.unwrap_or(8).clamp(1, 16),
@@ -1595,10 +1673,14 @@ impl App {
             schedule_stop: config.schedule_stop.unwrap_or_else(|| "07:00".into()),
             schedule_active: false,
             theme_kind: config.theme.unwrap_or_default(),
-            status: String::new(),
+            status: unread.unwrap_or_default(),
             filter: Filter::All,
             tab: Tab::Downloads,
             torrent_ui: Default::default(),
+            more,
+            more_ui: Default::default(),
+            feeds: Default::default(),
+            waiting: Default::default(),
             browser: files_ui::Browser::new(config.own_file_browser.unwrap_or(cfg!(target_os = "linux"))),
             settings_open: false,
             settings_tab: SettingsTab::General,
@@ -1645,7 +1727,10 @@ impl App {
     }
 
     pub(crate) fn apply_limits(&self) {
-        download::SPEED_LIMIT.store(self.speed_limit * 1024, Ordering::Relaxed);
+        let slow = self.more.slow.active().then_some(self.more.slow.limit * 1024);
+        let normal = self.speed_limit * 1024;
+        download::SPEED_LIMIT.store(slow.map_or(normal, |s| if normal == 0 { s } else { s.min(normal) }), Ordering::Relaxed);
+        more::SLOW_UPLOAD.store(slow.unwrap_or(0), Ordering::Relaxed);
         download::HOST_LIMIT.store(self.host_limit, Ordering::Relaxed);
     }
 
@@ -1665,6 +1750,7 @@ impl App {
             host_limit: Some(self.host_limit),
             torrents: Some(torrents::settings()),
             own_file_browser: Some(self.browser.own),
+            more: Some(self.more.clone()),
         };
         if let Ok(path) = config_path() {
             if let Some(parent) = path.parent() {
@@ -1677,8 +1763,20 @@ impl App {
     }
 
     fn add(&mut self) {
+        // An empty box: a link that was copied is meant.
+        if self.url.trim().is_empty() {
+            let copied = platform::read_clipboard_text().map(|t| t.trim().to_string());
+            match copied.filter(|t| (t.starts_with("http://") || t.starts_with("https://") || t.starts_with("magnet:?")) && !t.contains(char::is_whitespace)) {
+                Some(link) => self.url = link,
+                None => {
+                    self.url_error = true;
+                    return;
+                }
+            }
+        }
         let url = self.url.trim().to_string();
-        if self.add_url(url, Vec::new(), None) {
+        self.url_error = !self.add_url(url, Vec::new(), None);
+        if !self.url_error {
             self.url.clear();
         }
     }
@@ -1693,32 +1791,40 @@ impl App {
             pimlog::warn(format!("Add refused: not a valid http(s) URL: {}", pimlog::short_url(&url)));
             return false;
         }
-        if !self.folder.is_dir() {
-            self.status = "The destination folder does not exist.".into();
-            pimlog::error(format!("Add refused: destination folder does not exist: {}", self.folder.display()));
-            return false;
-        }
         let ytdlp = is_ytdlp_url(&url);
         let stream = is_stream_url(&url) || ytdlp;
         let mut name = if ytdlp { youtube_name(&url) } else { filename_from_url(&url) };
         if stream {
             name = Path::new(&name).with_extension("mp4").display().to_string();
         }
-        let name = match download::reserve(&self.folder, &name) {
+        // 0.7.0: the folder for this type of file or this site. Made when it is not there yet.
+        let folder = self.more.folder_for(&name, &url, &self.folder);
+        if folder != self.folder && self.folder.is_dir() {
+            if let Err(error) = fs::create_dir_all(&folder) {
+                pimlog::error(format!("Folder {} could not be made: {error}", folder.display()));
+            }
+        }
+        if !folder.is_dir() {
+            self.status = "The destination folder does not exist.".into();
+            pimlog::error(format!("Add refused: destination folder does not exist: {}", folder.display()));
+            return false;
+        }
+        let name = match download::reserve(&folder, &name) {
             Ok(name) => name,
             Err(error) => {
                 self.status = format!("The download folder cannot be used: {}", short_reason(&error.to_string()));
-                pimlog::error(format!("Add refused: no file can be made in {}: {error}", self.folder.display()));
+                pimlog::error(format!("Add refused: no file can be made in {}: {error}", folder.display()));
                 return false;
             }
         };
         pimlog::info(format!(
             "Queued '{}' in {} (auto-start {})",
             name,
-            self.folder.display(),
+            folder.display(),
             if self.auto_start { "on" } else { "off" }
         ));
-        let job = Job::new(url, self.folder.clone(), name, self.connections, headers, stream, ytdlp, quality);
+        let mut job = Job::new(url, folder, name, self.connections, headers, stream, ytdlp, quality);
+        job.in_order = self.more.in_order && play::kind(&job.name).is_some();
         self.jobs.push(job);
         self.status = if self.auto_start { "Added to queue.".into() } else { "Added; auto-start is off.".into() };
         self.save_config();
@@ -1792,6 +1898,7 @@ impl App {
             });
         }
         self.jobs.retain(|j| !ids.contains(&j.id));
+        play::forget(ids);
     }
 
     /// Resumes or retries several downloads: at most "maximum active downloads" at once, the
@@ -1825,13 +1932,37 @@ fn parse_clock(value: &str) -> Option<u32> {
     }
 }
 
-fn load_config() -> Config {
-    config_path()
-        .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// The settings, and a message when the file could not be read.
+fn load_config() -> (Config, Option<String>) {
+    let Some((path, text)) = config_path().ok().and_then(|path| fs::read_to_string(&path).ok().map(|text| (path, text))) else {
+        return Default::default();
+    };
+    match read_config(text.trim_start_matches('\u{feff}')) {
+        (config, None) => (config, None),
+        (config, Some(error)) => {
+            // Kept, because the next save writes over the file.
+            let copy = path.with_extension("json.bad");
+            let _ = download::write_atomic(&copy, text.as_bytes());
+            pimlog::error(format!("The settings could not be read ({error}); a copy is in {}", copy.display()));
+            (config, Some("The settings file could not be read, so the normal settings are used. A copy is kept as config.json.bad.".into()))
+        }
+    }
+}
+
+/// With a mistake in the file everything is as new, except that a proxy that was switched on does
+/// not silently go off: it stays on without an address, so nothing goes out until it is filled in.
+fn read_config(text: &str) -> (Config, Option<String>) {
+    match serde_json::from_str(text) {
+        Ok(config) => (config, None),
+        Err(error) => {
+            let mut config = Config::default();
+            let proxy = serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v.pointer("/more/proxy/kind").cloned());
+            if let Some(kind) = proxy.and_then(|k| serde_json::from_value::<proxy::Kind>(k).ok()).filter(|k| *k != proxy::Kind::None) {
+                config.more.get_or_insert_with(Default::default).proxy.kind = kind;
+            }
+            (config, Some(error.to_string()))
+        }
+    }
 }
 
 fn config_path() -> Result<PathBuf, ()> {
@@ -1847,6 +1978,10 @@ fn main() -> eframe::Result {
     // (no API, no network, no config writes); `--options=<tab>` and `--theme=<preset>` are preview-only too.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    // 0.7.0: a browser wants to start the app.
+    if native::from_browser(&args) {
+        std::process::exit(native::run());
+    }
     #[cfg(target_os = "macos")]
     platform::prepare_mac();
     // 0.2.3: own data folder + one-time copy from %APPDATA%\RustDownloadManager (not for the
@@ -1983,6 +2118,9 @@ fn main() -> eframe::Result {
     if !demo {
         app.apply_limits();
         app.load_queue();
+        app.load_feeds();
+        app.load_waiting();
+        native::refresh();
     }
     app.close_selftest = demo && args.iter().any(|a| a == "--close-selftest");
     if demo {
@@ -1997,6 +2135,9 @@ fn main() -> eframe::Result {
                 "streams" => SettingsTab::Streams,
                 "torrents" => SettingsTab::Torrents,
                 "firefox" => SettingsTab::Firefox,
+                "folders" => SettingsTab::Folders,
+                "proxy" => SettingsTab::Proxy,
+                "phone" => SettingsTab::Phone,
                 "about" => SettingsTab::About,
                 _ => SettingsTab::General,
             };
@@ -2042,6 +2183,7 @@ fn main() -> eframe::Result {
         }
         // Preview (0.6.0): `--torrents` shows that list, `--demo-torrent=add|window`, `--demo-files`.
         app.demo_torrents(&args);
+        app.demo_more(&args);
         app.progress.quiet = !args.iter().any(|a| a == "--demo-progress");
         if args.iter().any(|a| a == "--after-queue=sleep") {
             app.set_after_queue(power::After::Sleep);
@@ -2129,6 +2271,7 @@ fn main() -> eframe::Result {
     );
     tray::shutdown();
     torrents::shutdown();
+    remote::wait_for_router();
     match &result {
         Ok(()) => pimlog::info("Pro Internet Manager closed."),
         Err(error) => pimlog::error(format!("Window could not be created / closed with an error: {error}")),
@@ -2199,3 +2342,14 @@ fn log_selftest() {
     let _ = fs::remove_dir(&dest);
 }
 
+
+#[cfg(test)]
+mod config_tests {
+    #[test]
+    fn a_broken_file_does_not_switch_the_proxy_off() {
+        let (config, error) = super::read_config(r#"{"more":{"proxy":{"kind":"Socks5","port":"no"}}}"#);
+        assert!(error.is_some() && config.more.is_some_and(|m| m.proxy.incomplete()));
+        let (config, error) = super::read_config("{ not json");
+        assert!(error.is_some() && config.more.is_none());
+    }
+}

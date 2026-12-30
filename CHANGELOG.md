@@ -2,6 +2,24 @@
 
 What changed in every version of Pro Internet Manager. The app shows this too: **Help > Changelog**.
 
+## 0.7.0 — 2026-12-30
+
+**Your phone as remote control, playing while downloading, feeds, folders, slow mode and proxy** (Windows, Linux and Mac)
+
+- New: control from your phone. Options > Phone shows a code; scan it, and the browser of the phone can add links, pause and resume, and show the progress. At home, and if you want also from outside. It is off until you switch it on, always encrypted, and every phone can be removed again.
+- New: play a video or song while it downloads (right-click > Play while downloading). Works for normal downloads and torrents, and you can jump to any place in it.
+- New: RSS feeds. The app looks for new torrents and adds what fits your words, by itself if you like.
+- New: folders. Videos, music, documents and so on go to their own folder, and a website can have its own (Options > Folders).
+- New: slow mode, with one click in the menu of the tray icon, or every day between two times.
+- New: proxy, HTTP or SOCKS5. What cannot use it stops with an error; nothing goes around it.
+- New: copy a link, and the app offers to download it (Options > General, off by default).
+- New: the browser can start the app when it is not running. Browser extension 0.4.0, in its settings.
+- Options scroll in a small window.
+- Fixed: pausing and resuming quickly could show "Paused" for a download that was running.
+- Easier words in error messages and in Options, and a wrong link is now said under the box.
+- Fixed: a torrent could show more than 100% while its files were checked.
+- Fixed: a settings file with a mistake is now kept as config.json.bad instead of being lost.
+
 ## 0.6.0 — 2026-12-25
 
 **Torrents and magnet links, and a file browser in the app** (Windows, Linux and Mac)

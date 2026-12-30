@@ -18,3 +18,8 @@ Differences in Chromium:
   download goes to the app by itself (app 0.5.0 or newer).
 - Unpacked extensions show a "developer mode" notice at browser start; a permanent install
   needs the Chrome Web Store / Edge Add-ons.
+
+Start the app when it is not running (add-on 0.4.0 with app 0.7.0 or newer):
+Settings of the extension > tick the box while the app runs. The browser then asks for the
+permission nativeMessaging. The app writes a small file that tells the browser where it is;
+unticking the box removes it.

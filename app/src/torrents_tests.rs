@@ -70,7 +70,7 @@ fn torrents() {
     drop(job.run.lock().unwrap());
     let paused = job.done.load(Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(600));
-    assert!(job.status() == Status::Paused && paused < job.torrent.as_ref().unwrap().size());
+    assert!(job.status() == Status::Paused && paused < job.torrent.as_ref().unwrap().size(), "{} {paused} of {}", job.status().label(), job.torrent.as_ref().unwrap().size());
     assert_eq!(fs::read_dir(dl.join("Pack (2)")).unwrap().count(), 0, "nothing has its final name yet");
 
     // The app was closed: the list from the disk continues where it was.

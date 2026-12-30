@@ -44,18 +44,20 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $shots = [ordered]@{
   'warm-up' = ''
   'main-pro-lime' = ''; 'theme-midnight' = '--theme=midnight'; 'theme-graphite' = '--theme=graphite'; 'theme-azeroth' = '--theme=azeroth'
-  'options-general' = '--options=general'; 'options-connection' = '--options=connection'; 'options-browser-bridge' = '--options=firefox'
+  'options-general' = '--options=general'; 'options-connection' = '--options=connection --demo-slow'; 'options-browser-bridge' = '--options=firefox'
   'help-updates' = '--updates'; 'update-available' = '--demo-update-prompt'; 'updated' = '--demo-updated'
   'selection' = '--demo-select'; 'refresh-address' = '--demo-refresh'; 'import-links' = '--demo-import'
   'options-scheduler' = '--options=scheduler --after-queue=sleep'
   'torrents' = '--torrents'; 'torrent-add' = '--demo-torrent=add'; 'options-torrents' = '--torrents --options=torrents'; 'file-browser' = '--demo-files'
+  'options-folders' = '--options=folders --demo-folders'; 'options-proxy' = '--options=proxy --demo-proxy'; 'options-phone' = '--options=phone --demo-phone'; 'rss-feeds' = '--demo-feeds'
+  'link-copied' = '--demo-copied'
   'download-window' = '--demo-window=progress'; 'checksum' = '--demo-window=checksum'
 }
 foreach ($name in $shots.Keys) {
   if ($Only -and $name -ne 'warm-up' -and $name -notin $Only) { continue }
   $p = Start-Process $Exe "--demo `"--folder=D:\Downloads`" $($shots[$name])" -PassThru
   foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; if ([Shot]::Main($p.Id) -ne 0) { break } }
-  if ($shots[$name] -like '*--demo-window=*') {
+  if ($shots[$name] -like '*--demo-window=*' -or $name -eq 'link-copied') {
     Start-Sleep 4; $h = [Shot]::Second($p.Id); if ($h -eq 0) { throw "No download window for $name" }
     [Shot]::SetWindowPos($h, [IntPtr](-1), 60, 60, 0, 0, 1) | Out-Null   # keep its size
   } else {

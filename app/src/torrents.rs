@@ -108,6 +108,50 @@ fn has_ipv6() -> bool {
     std::net::UdpSocket::bind("[::]:0").is_ok()
 }
 
+/// The proxy was changed: running torrents continue in a new engine.
+pub(crate) fn new_engine() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    librqbit_tracker_comms::NO_UDP.store(proxy::url().is_some(), Ordering::SeqCst);
+    // Now, not at the next torrent: the old one still listens and searches without the proxy.
+    std::thread::spawn(|| {
+        let mut slot = lock(&ENGINE);
+        if slot.as_ref().is_some_and(|e| e.generation != GENERATION.load(Ordering::SeqCst)) {
+            if let Some(old) = slot.take() {
+                pimlog::info("Torrents: the engine is stopped, the proxy changed");
+                runtime().block_on(async {
+                    // First every torrent out of it (the files stay): that also ends its trackers.
+                    let ids: Vec<_> = old.session.with_torrents(|all| all.map(|(id, _)| id).collect());
+                    for id in ids {
+                        let _ = old.session.delete(id.into(), false).await;
+                    }
+                    old.session.stop().await;
+                });
+            }
+        }
+    });
+}
+
+const NEEDS_SOCKS: &str = "torrents need a SOCKS5 proxy";
+
+/// The engine. With a proxy that torrents cannot use they wait until it is changed; None when
+/// `stop` says so meanwhile.
+fn engine_when_possible(job: &Job, stop: &dyn Fn() -> bool) -> Result<Option<Arc<Engine>>, String> {
+    loop {
+        match engine() {
+            Ok(engine) => return Ok(Some(engine)),
+            Err(error) if error == NEEDS_SOCKS => job.set_phase("Waiting: torrents need a SOCKS5 proxy"),
+            Err(error) => return Err(error),
+        }
+        let generation = GENERATION.load(Ordering::SeqCst);
+        while generation == GENERATION.load(Ordering::SeqCst) {
+            if stop() {
+                return Ok(None);
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
 fn engine() -> Result<Arc<Engine>, String> {
     let mut slot = lock(&ENGINE);
     let generation = GENERATION.load(Ordering::SeqCst);
@@ -121,17 +165,25 @@ fn engine() -> Result<Arc<Engine>, String> {
     let settings = settings();
     let network = Some(settings.network.trim().to_string()).filter(|n| !n.is_empty());
     let test = std::env::var_os("PIM_TORRENT_TEST").is_some();
+    // With a proxy everything goes through it, or does not happen: no search with UDP (DHT, UDP
+    // trackers), nothing on the local network, and nobody can connect from outside.
+    let proxy = proxy::url();
+    if proxy.is_some() && !proxy::is_socks() {
+        return Err(NEEDS_SOCKS.into());
+    }
+    librqbit_tracker_comms::NO_UDP.store(proxy.is_some(), Ordering::SeqCst);
     let v4 = !has_ipv6();
     let any: std::net::IpAddr = if v4 { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() };
     let options = SessionOptions {
-        dht: (!test).then(|| librqbit::DhtSessionConfig {
+        dht: (!test && proxy.is_none()).then(|| librqbit::DhtSessionConfig {
             persistence: Some(librqbit::dht::DhtPersistenceConfig { config_filename: Some(paths::data_file("torrent-network.json")), ..Default::default() }),
             ..Default::default()
         }),
         bind_device_name: network.clone(),
-        listen: Some(librqbit::ListenerOptions { listen_addr: (any, 0).into(), ipv4_only: v4, enable_upnp_port_forwarding: settings.router && !test, ..Default::default() }),
+        connect: proxy.as_ref().map(|p| librqbit::ConnectionOptions { proxy_url: Some(p.clone()), ..Default::default() }),
+        listen: proxy.is_none().then(|| librqbit::ListenerOptions { listen_addr: (any, 0).into(), ipv4_only: v4, enable_upnp_port_forwarding: settings.router && !test, ..Default::default() }),
         disable_upload: settings.share == Share::Never,
-        disable_local_service_discovery: test,
+        disable_local_service_discovery: test || proxy.is_some(),
         ipv4_only: v4,
         client_name_and_version: Some(concat!("Pro Internet Manager ", env!("CARGO_PKG_VERSION")).into()),
         ..Default::default()
@@ -144,11 +196,12 @@ fn engine() -> Result<Arc<Engine>, String> {
         }
     })?;
     pimlog::info(format!(
-        "Torrents: engine started, port {}, upload {:?}, router {}, network {}",
+        "Torrents: engine started, port {}, upload {:?}, router {}, network {}, proxy {}",
         session.announce_port().map(|p| p.to_string()).unwrap_or_else(|| "-".into()),
         settings.share,
         settings.router,
-        network.as_deref().unwrap_or("all")
+        network.as_deref().unwrap_or("all"),
+        if proxy.is_some() { "yes" } else { "no" }
     ));
     let engine = Arc::new(Engine { session, generation });
     apply_limits(&engine);
@@ -167,7 +220,11 @@ fn apply_limits(engine: &Engine) {
     let limit = |bytes: u64| NonZeroU32::new(if bytes == 0 { 0 } else { bytes.max(LOWEST_LIMIT).min(u32::MAX as u64) as u32 });
     let total = download::SPEED_LIMIT.load(Ordering::Relaxed);
     let others = ACTIVE_DOWNLOADS.load(Ordering::Relaxed) > RUNNING.load(Ordering::Relaxed);
-    let (down, up) = (limit(if others { total / 2 } else { total }), limit(settings().upload_limit * 1024));
+    let (down, up) = (limit(if others { total / 2 } else { total }), limit(match (settings().upload_limit * 1024, more::SLOW_UPLOAD.load(Ordering::Relaxed)) {
+        (normal, 0) => normal,
+        (0, slow) => slow,
+        (normal, slow) => normal.min(slow),
+    }));
     let limits = &engine.session.ratelimits;
     if limits.get_download_bps() != down {
         limits.set_download_bps(down);
@@ -537,7 +594,7 @@ fn download_all(job: &Job, torrent: &Torrent) -> Result<bool, String> {
     let mut counted = 0;
     'engine: loop {
         job.set_phase("Starting\u{2026}");
-        let engine = engine()?;
+        let Some(engine) = engine_when_possible(job, &stopped)? else { return Ok(false) };
         let handle = torrent.open(&engine, job)?;
         loop {
             if stopped() {
@@ -558,7 +615,11 @@ fn download_all(job: &Job, torrent: &Torrent) -> Result<bool, String> {
                 return Err(error);
             }
             job.total.store(stats.total_bytes, Ordering::Relaxed);
-            job.done.store(stats.progress_bytes, Ordering::Relaxed);
+            // While the files are checked the engine counts what was checked, also of files that were
+            // not chosen; the progress of the download stays as it was.
+            if !matches!(stats.state, TorrentStatsState::Initializing { .. }) {
+                job.done.store(stats.progress_bytes.min(stats.total_bytes), Ordering::Relaxed);
+            }
             if let Some(live) = &stats.live {
                 let peers = live.snapshot.peer_stats.live as u32;
                 torrent.peers.store(peers, Ordering::Relaxed);
@@ -604,7 +665,8 @@ fn share_loop(job: &Job, torrent: &Torrent) -> Result<(), String> {
         return Err("the files are not there any more".into());
     }
     'engine: loop {
-        let engine = engine()?;
+        let Some(engine) = engine_when_possible(job, &|| torrent.stop_sharing.load(Ordering::SeqCst) || settings().share == Share::Never)? else { return Ok(()) };
+        job.set_phase("");
         let handle = torrent.open(&engine, job)?;
         let mut counted = handle.stats().uploaded_bytes;
         loop {
@@ -639,6 +701,25 @@ fn share_loop(job: &Job, torrent: &Torrent) -> Result<(), String> {
             }
         }
     }
+}
+
+/// For the player: a reader that makes the engine fetch the parts it needs first.
+pub(crate) fn reader(job: &Job, index: usize) -> Option<Box<dyn Reader>> {
+    let (_, handle) = lock(&job.torrent.as_ref()?.handle).clone()?;
+    let reader = runtime().block_on(handle.stream(index)).ok()?;
+    Some(Box::new(reader))
+}
+
+pub(crate) trait Reader: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin + Send> Reader for T {}
+
+pub(crate) fn runtime_handle() -> &'static tokio::runtime::Runtime {
+    runtime()
+}
+
+/// Final place of a file of a torrent.
+pub(crate) fn place(job: &Job, index: usize) -> Option<PathBuf> {
+    job.torrent.as_ref().map(|t| t.target(job, index))
 }
 
 /// "Ask for peers again": leaves the network and joins it once more.
@@ -785,6 +866,20 @@ pub(crate) struct Found {
     pub magnet: String,
 }
 
+/// `inspect` that gives up after a while.
+pub(crate) fn inspect_for(source: &Source, cancel: &Arc<AtomicBool>, time: Duration) -> Result<Found, String> {
+    let (done, wait) = mpsc::channel::<()>();
+    let timer = cancel.clone();
+    std::thread::spawn(move || {
+        if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(time) {
+            timer.store(true, Ordering::SeqCst);
+        }
+    });
+    let result = inspect(source, cancel);
+    drop(done);
+    result.map_err(|e| if e == "cancelled" { "nobody answered".into() } else { e })
+}
+
 fn fetch(link: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
     let response = with_headers(client()?.get(link), headers).send().map_err(|e| e.to_string())?;
     if !response.status().is_success() {
@@ -798,28 +893,40 @@ fn fetch(link: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
 /// Reads the list of files. For a magnet link it has to come from other people, which can take a
 /// while; `cancel` ends it.
 pub(crate) fn inspect(source: &Source, cancel: &AtomicBool) -> Result<Found, String> {
-    let add = match source {
-        Source::Magnet(link) => AddTorrent::from_url(link.clone()),
-        Source::Link(link, headers) => AddTorrent::from_bytes(fetch(link, headers)?),
+    // A .torrent file on the web is fetched once.
+    let bytes = match source {
+        Source::Magnet(_) => None,
+        Source::Link(link, headers) => Some(fetch(link, headers)?),
         Source::File(path) => {
             if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_TORRENT_FILE {
                 return Err("this is not a torrent file".into());
             }
-            AddTorrent::from_bytes(fs::read(path).map_err(|e| e.to_string())?)
+            Some(fs::read(path).map_err(|e| e.to_string())?)
         }
     };
-    let engine = engine()?;
-    let options = AddTorrentOptions { list_only: true, initial_peers: test_peers(), ..Default::default() };
-    let answer = runtime().block_on(async {
-        let mut job = std::pin::pin!(engine.session.add_torrent(add, Some(options)));
-        loop {
-            match tokio::time::timeout(TICK, &mut job).await {
-                Ok(result) => return result.map_err(|e| explain(&format!("{e:#}"))),
-                Err(_) if cancel.load(Ordering::SeqCst) => return Err("cancelled".into()),
-                Err(_) => {}
+    let answer = loop {
+        let add = match (source, &bytes) {
+            (Source::Magnet(link), _) => AddTorrent::from_url(link.clone()),
+            (_, bytes) => AddTorrent::from_bytes(bytes.clone().unwrap_or_default()),
+        };
+        let engine = engine()?;
+        let options = AddTorrentOptions { list_only: true, initial_peers: test_peers(), ..Default::default() };
+        let answer = runtime().block_on(async {
+            let mut job = std::pin::pin!(engine.session.add_torrent(add, Some(options)));
+            loop {
+                match tokio::time::timeout(TICK, &mut job).await {
+                    Ok(result) => return result.map(Some).map_err(|e| explain(&format!("{e:#}"))),
+                    Err(_) if cancel.load(Ordering::SeqCst) => return Err("cancelled".into()),
+                    // The proxy changed: dropped here, so it stops asking, and started again.
+                    Err(_) if engine.generation != GENERATION.load(Ordering::SeqCst) => return Ok(None),
+                    Err(_) => {}
+                }
             }
+        })?;
+        if let Some(answer) = answer {
+            break answer;
         }
-    })?;
+    };
     let AddTorrentResponse::ListOnly(list) = answer else { return Err("this torrent is already in the list".into()) };
     let raw: Vec<(Vec<String>, u64, bool)> = list.info.iter_file_details().map(|f| (f.filename.to_vec(), f.len, f.attrs().padding)).collect();
     let single = list.info.info().files.is_none();

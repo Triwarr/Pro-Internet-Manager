@@ -2,19 +2,24 @@
 
 <h1 align="center">Pro Internet Manager user guide</h1>
 
-<p align="center">For version 0.6.0 on Windows, Linux and Mac.</p>
+<p align="center">For version 0.7.0 on Windows, Linux and Mac.</p>
 
 **New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
 globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
 
 - [Add downloads](#add-downloads)
 - [Torrents and magnet links](#torrents-and-magnet-links)
+- [RSS feeds](#rss-feeds)
+- [Watch while it downloads](#watch-while-it-downloads)
+- [Use your phone](#use-your-phone)
 - [Browser extension](#browser-extension)
 - [Work with the list](#work-with-the-list)
 - [When a link has expired](#when-a-link-has-expired)
 - [Check a download (SHA-256)](#check-a-download-sha-256)
 - [Sleep or shut down when everything is finished](#sleep-or-shut-down-when-everything-is-finished)
-- [Limits](#limits)
+- [Limits and slow mode](#limits-and-slow-mode)
+- [Folders](#folders)
+- [Proxy](#proxy)
 - [File browser](#file-browser)
 - [Updates](#updates)
 - [Where files are](#where-files-are)
@@ -25,6 +30,7 @@ globe. That is all you need for a first download. Something not clear? Look at t
 
 - **One link:** paste it in the **URL** field and click **Add download**.
 - **Many links:** **File > Import links**. Paste a text or open a text file; every http(s) link in it is found, and links that are already in the list are left out.
+- **Copied links:** switch on **Options > General > Offer to download links that I copy**. When you copy a link to a file, video or torrent in any program, a small window asks if you want to download it. It closes by itself after 20 seconds.
 - **Videos:** paste the address of the YouTube page. Streams (`.m3u8`, `.mpd`) work too, except when they are protected (DRM).
 
 If a file with the same name exists, the new one is called `name (2).zip`. An existing file is never replaced.
@@ -65,15 +71,68 @@ Torrents have their own tab at the top left. The buttons, the categories and the
 - **Let others connect through the router (UPnP):** more people can connect, so downloads can be faster.
 - **Only use this connection** (Linux and Mac): with a VPN, choose its connection, for example `tun0` or `wg0`. When the VPN is off, torrents stop with an error and nothing goes out another way.
 
+## RSS feeds
+
+![The window with the RSS feeds](screenshots/rss-feeds.png)
+
+Some sites have a feed: a list of their newest torrents that programs can read.
+
+1. Click **RSS** on the Torrents tab (or **Torrents > RSS feeds**), paste the address of the feed and click **Add feed**.
+2. Click **Download** next to a title, or tick **Add new torrents from this feed by itself**.
+3. Say what you want with **With these words** and **Without**. All words must be in the title; `a|b` means a or b.
+
+The app looks every 30 minutes while it runs. What was in the feed already is never added by itself, only what comes after.
+
+A torrent from a feed or from your phone first has to send its list of files. Until then it is shown at the top of the Torrents tab, and is tried again when that fails. **Remove** there gives it up.
+
+## Watch while it downloads
+
+Right-click a video or song that is downloading and choose **Play while downloading**. This works for normal downloads and for torrents. You can jump to another place: that part is fetched first.
+
+On Linux this needs a video player, for example VLC or mpv.
+
+The app uses mpv, VLC or another player that it finds. **Options > Connection > Player** sets your own. For this, new videos and songs are downloaded from front to back; the same page can switch that off. It doesn't work for streams and YouTube.
+
+## Use your phone
+
+![The page on a phone, with active and finished downloads](screenshots/phone.png)
+
+There is nothing to install on the phone: it opens a page of your own computer in its browser.
+
+![Options, Phone tab, with the code to scan](screenshots/options-phone.png)
+
+1. Tick **Options > Phone > Let my phone connect at home**.
+2. Click **Connect a phone** and scan the code with the camera of the phone. The phone must be on the same Wi-Fi.
+3. The browser of the phone warns about the certificate. That is normal: your computer made it itself. Choose **Advanced** (iPhone: **Show Details**) and continue. This is needed once.
+4. Bookmark the page.
+
+**It doesn't open?** The firewall of the computer probably stops it. On CachyOS: `sudo ufw allow 18543/tcp`. On Windows: allow the app for private networks when Windows asks.
+
+**From outside your home:** tick **Also from outside my home**. The app asks your router to open the port. If the router can't do that, forward TCP port 18543 to your computer yourself and fill in your address. Then choose the outside address in the list and connect the phone once more, because a phone is connected to one address.
+
+If the app says that your provider shares one address between customers (CGNAT), nobody can reach your home directly. Use a VPN such as Tailscale: its address appears in the list by itself, and you don't need the outside switch.
+
+The app knows Tailscale, WireGuard (connections whose name starts with `wg`) and ZeroTier. With another VPN that uses addresses starting with 100, switch the outside option on.
+
+**Is it safe?**
+
+- It is off until you switch it on, and always encrypted.
+- A code works once and for 10 minutes. After that the phone has its own key. **Remove** next to a phone stops it at once.
+- A phone can add links, pause, resume, and see the list. It can't delete anything, change options or look at your files.
+- After five wrong tries an address is locked out for 15 minutes.
+- To be sure that you reach your own computer, compare the certificate that the browser shows with the one in **Options > Phone**. Do this especially when you connect from a network that is not yours.
+
 ## Browser extension
 
-![Options, Browser bridge tab, with the steps for each browser](screenshots/options-browser-bridge.png)
+![Options, Browser extension tab, with the steps for each browser](screenshots/options-browser-bridge.png)
 
 With the extension you send downloads straight from the browser, together with your login for that site.
 
 - **Firefox, Zen, LibreWolf, Floorp:** install [Pro Internet Manager Bridge](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/).
-- **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser bridge** shows where it is.
+- **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser extension** shows where it is.
 - **Safari:** there is no extension.
+
+**Start the app by itself:** open the settings of the extension and tick **Start Pro Internet Manager when it is not running** (extension 0.4.0 or newer). Do this while the app runs; the browser asks for permission once. A download then starts the app in the tray. This doesn't work with browsers installed as Flatpak or Snap.
 
 Right-click a link or magnet link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
 
@@ -121,12 +180,35 @@ Many sites show a checksum next to a download. Click **Checksum** in the downloa
 
 On a Mac, the first shutdown asks for permission to control System Events.
 
-## Limits
+## Limits and slow mode
+
+![Options, Connection tab](screenshots/options-connection.png)
 
 **Options > Connection**:
 
 - **Limit the total download speed:** for all downloads together. YouTube downloads take a change over at their next start; streams are not limited.
 - **Limit the connections per server:** for sites that refuse too many connections at once.
+- **Slow mode:** a second, lower limit for when you need the internet for something else. Switch it with **Slow mode** in the menu of the tray icon, or let it go on and off every day at fixed times. It also counts for uploading.
+
+## Folders
+
+![Options, Folders tab](screenshots/options-folders.png)
+
+**Options > Folders** puts every type of file in its own folder, for example videos in `Videos`. Each line is a rule:
+
+- **Types:** the endings of the files, for example `mp3 flac`. Empty means all types.
+- **Only from these websites:** for example `example.org`. Empty means all websites. A rule for a website goes before a rule for a type.
+- **Folder:** a name inside the download folder, or a complete path.
+
+For a torrent the largest file decides, and you can still change the folder in the window.
+
+## Proxy
+
+![Options, Proxy tab](screenshots/options-proxy.png)
+
+**Options > Proxy** sends downloads, YouTube, feeds and updates through an HTTP or SOCKS5 proxy. Torrents need SOCKS5, and find fewer people that way. Streams (HLS, DASH) need HTTP. What can't use the proxy stops with an error: nothing goes around it.
+
+With SOCKS5, live videos on YouTube cannot be downloaded.
 
 ## File browser
 
@@ -157,8 +239,9 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 ## When something goes wrong
 
 - **Open log** in the download window shows the full reason. Logins are never written to it.
-- **"Bridge not connected":** start the app first, then wait 30 seconds. **Options > Browser bridge > Test connection** shows what is missing.
+- **"Extension not connected":** start the app first, then wait 30 seconds. **Options > Browser extension > Test connection** shows what is missing.
 - **The download starts again from 0:** the file on the server changed, or the server cannot continue downloads. The app never mixes an old and a new file.
+- **"No connection, check Options > Proxy":** the proxy is off, or its address or login is wrong.
 - **YouTube errors:** **Options > Streams > Update yt-dlp now** often helps.
 
 Still stuck? [Open an issue](https://github.com/Triwarr/Pro-Internet-Manager/issues) and add the last lines of the log.
@@ -208,6 +291,13 @@ It needs people who share it. Right-click it and choose **Ask for peers again**.
 </details>
 
 <details>
+<summary><b>Is there an app for my phone?</b></summary>
+
+No, you don't need one: [the page](#use-your-phone) works in the browser of every phone.
+
+</details>
+
+<details>
 <summary><b>Can I download a film from Netflix or another streaming service?</b></summary>
 
 No. Those videos are protected (DRM), and the app doesn't remove protection.
@@ -231,6 +321,6 @@ No. On a Mac you can use Firefox, Zen, Chrome, Edge or Brave, or paste links in 
 <details>
 <summary><b>What does the app send over the internet?</b></summary>
 
-Only what it needs: the downloads themselves, a question to GitHub for the newest version, and updates of yt-dlp. **Options > Streams** can switch the updates of yt-dlp off. Torrents also contact other people, the trackers of the torrent, and the public network that finds peers (DHT).
+Only what it needs: the downloads themselves, a question to GitHub for the newest version, and updates of yt-dlp. **Options > Streams** can switch the updates of yt-dlp off. Feeds are read every 30 minutes, if you added any. With **Options > Phone** your computer also answers your phone. Torrents also contact other people, the trackers of the torrent, and the public network that finds peers (DHT).
 
 </details>

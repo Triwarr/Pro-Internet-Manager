@@ -119,6 +119,7 @@ impl App {
             self.apply_limits();
             self.save_config();
         }
+        self.slow_options(ui);
     }
 }
 

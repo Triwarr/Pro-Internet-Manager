@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f0a">
+<title>Pro Internet Manager</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%230b0f0a%27/%3E%3Cpath d=%27M16 7v13m-6-6 6 6 6-6M8 25h16%27 fill=%27none%27 stroke=%27%238fd400%27 stroke-width=%273%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Pro Internet Manager</h1>
+  <p id="state" role="status">Connecting…</p>
+</header>
+<main id="connected" hidden>
+  <form id="add">
+    <label for="url">New download</label>
+    <div class="row">
+      <input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Link or magnet">
+      <button class="primary" type="submit">Add</button>
+    </div>
+    <p id="message" role="status"></p>
+  </form>
+  <nav aria-label="Show">
+    <button data-show="active" aria-pressed="true">Active</button>
+    <button data-show="done" aria-pressed="false">Finished</button>
+    <button data-show="all" aria-pressed="false">All</button>
+  </nav>
+  <ul id="list"></ul>
+  <p id="empty" hidden></p>
+</main>
+<main id="lost" hidden>
+  <h2 id="lost-title">This phone is not connected</h2>
+  <p id="lost-text">On the computer: Options &gt; Phone &gt; Connect a phone. Then scan the code with the camera of this phone.</p>
+</main>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<script src="/app.js"></script>
+</body>
+</html>

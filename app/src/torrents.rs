@@ -111,6 +111,45 @@ fn has_ipv6() -> bool {
 /// The proxy was changed: running torrents continue in a new engine.
 pub(crate) fn new_engine() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
+    librqbit_tracker_comms::NO_UDP.store(proxy::url().is_some(), Ordering::SeqCst);
+    // Now, not at the next torrent: the old one still listens and searches without the proxy.
+    std::thread::spawn(|| {
+        let mut slot = lock(&ENGINE);
+        if slot.as_ref().is_some_and(|e| e.generation != GENERATION.load(Ordering::SeqCst)) {
+            if let Some(old) = slot.take() {
+                pimlog::info("Torrents: the engine is stopped, the proxy changed");
+                runtime().block_on(async {
+                    // First every torrent out of it (the files stay): that also ends its trackers.
+                    let ids: Vec<_> = old.session.with_torrents(|all| all.map(|(id, _)| id).collect());
+                    for id in ids {
+                        let _ = old.session.delete(id.into(), false).await;
+                    }
+                    old.session.stop().await;
+                });
+            }
+        }
+    });
+}
+
+const NEEDS_SOCKS: &str = "torrents need a SOCKS5 proxy";
+
+/// The engine. With a proxy that torrents cannot use they wait until it is changed; None when
+/// `stop` says so meanwhile.
+fn engine_when_possible(job: &Job, stop: &dyn Fn() -> bool) -> Result<Option<Arc<Engine>>, String> {
+    loop {
+        match engine() {
+            Ok(engine) => return Ok(Some(engine)),
+            Err(error) if error == NEEDS_SOCKS => job.set_phase("Waiting: torrents need a SOCKS5 proxy"),
+            Err(error) => return Err(error),
+        }
+        let generation = GENERATION.load(Ordering::SeqCst);
+        while generation == GENERATION.load(Ordering::SeqCst) {
+            if stop() {
+                return Ok(None);
+            }
+            std::thread::sleep(TICK);
+        }
+    }
 }
 
 fn engine() -> Result<Arc<Engine>, String> {
@@ -130,7 +169,7 @@ fn engine() -> Result<Arc<Engine>, String> {
     // trackers), nothing on the local network, and nobody can connect from outside.
     let proxy = proxy::url();
     if proxy.is_some() && !proxy::is_socks() {
-        return Err("torrents need a SOCKS5 proxy".into());
+        return Err(NEEDS_SOCKS.into());
     }
     librqbit_tracker_comms::NO_UDP.store(proxy.is_some(), Ordering::SeqCst);
     let v4 = !has_ipv6();
@@ -141,7 +180,7 @@ fn engine() -> Result<Arc<Engine>, String> {
             ..Default::default()
         }),
         bind_device_name: network.clone(),
-        connect: proxy.as_ref().map(|p| librqbit::ConnectionOptions { proxy_url: Some(p.replacen("socks5h://", "socks5://", 1)), ..Default::default() }),
+        connect: proxy.as_ref().map(|p| librqbit::ConnectionOptions { proxy_url: Some(p.clone()), ..Default::default() }),
         listen: proxy.is_none().then(|| librqbit::ListenerOptions { listen_addr: (any, 0).into(), ipv4_only: v4, enable_upnp_port_forwarding: settings.router && !test, ..Default::default() }),
         disable_upload: settings.share == Share::Never,
         disable_local_service_discovery: test || proxy.is_some(),
@@ -555,7 +594,7 @@ fn download_all(job: &Job, torrent: &Torrent) -> Result<bool, String> {
     let mut counted = 0;
     'engine: loop {
         job.set_phase("Starting\u{2026}");
-        let engine = engine()?;
+        let Some(engine) = engine_when_possible(job, &stopped)? else { return Ok(false) };
         let handle = torrent.open(&engine, job)?;
         loop {
             if stopped() {
@@ -576,7 +615,11 @@ fn download_all(job: &Job, torrent: &Torrent) -> Result<bool, String> {
                 return Err(error);
             }
             job.total.store(stats.total_bytes, Ordering::Relaxed);
-            job.done.store(stats.progress_bytes, Ordering::Relaxed);
+            // While the files are checked the engine counts what was checked, also of files that were
+            // not chosen; the progress of the download stays as it was.
+            if !matches!(stats.state, TorrentStatsState::Initializing { .. }) {
+                job.done.store(stats.progress_bytes.min(stats.total_bytes), Ordering::Relaxed);
+            }
             if let Some(live) = &stats.live {
                 let peers = live.snapshot.peer_stats.live as u32;
                 torrent.peers.store(peers, Ordering::Relaxed);
@@ -622,7 +665,8 @@ fn share_loop(job: &Job, torrent: &Torrent) -> Result<(), String> {
         return Err("the files are not there any more".into());
     }
     'engine: loop {
-        let engine = engine()?;
+        let Some(engine) = engine_when_possible(job, &|| torrent.stop_sharing.load(Ordering::SeqCst) || settings().share == Share::Never)? else { return Ok(()) };
+        job.set_phase("");
         let handle = torrent.open(&engine, job)?;
         let mut counted = handle.stats().uploaded_bytes;
         loop {
@@ -849,28 +893,40 @@ fn fetch(link: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
 /// Reads the list of files. For a magnet link it has to come from other people, which can take a
 /// while; `cancel` ends it.
 pub(crate) fn inspect(source: &Source, cancel: &AtomicBool) -> Result<Found, String> {
-    let add = match source {
-        Source::Magnet(link) => AddTorrent::from_url(link.clone()),
-        Source::Link(link, headers) => AddTorrent::from_bytes(fetch(link, headers)?),
+    // A .torrent file on the web is fetched once.
+    let bytes = match source {
+        Source::Magnet(_) => None,
+        Source::Link(link, headers) => Some(fetch(link, headers)?),
         Source::File(path) => {
             if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_TORRENT_FILE {
                 return Err("this is not a torrent file".into());
             }
-            AddTorrent::from_bytes(fs::read(path).map_err(|e| e.to_string())?)
+            Some(fs::read(path).map_err(|e| e.to_string())?)
         }
     };
-    let engine = engine()?;
-    let options = AddTorrentOptions { list_only: true, initial_peers: test_peers(), ..Default::default() };
-    let answer = runtime().block_on(async {
-        let mut job = std::pin::pin!(engine.session.add_torrent(add, Some(options)));
-        loop {
-            match tokio::time::timeout(TICK, &mut job).await {
-                Ok(result) => return result.map_err(|e| explain(&format!("{e:#}"))),
-                Err(_) if cancel.load(Ordering::SeqCst) => return Err("cancelled".into()),
-                Err(_) => {}
+    let answer = loop {
+        let add = match (source, &bytes) {
+            (Source::Magnet(link), _) => AddTorrent::from_url(link.clone()),
+            (_, bytes) => AddTorrent::from_bytes(bytes.clone().unwrap_or_default()),
+        };
+        let engine = engine()?;
+        let options = AddTorrentOptions { list_only: true, initial_peers: test_peers(), ..Default::default() };
+        let answer = runtime().block_on(async {
+            let mut job = std::pin::pin!(engine.session.add_torrent(add, Some(options)));
+            loop {
+                match tokio::time::timeout(TICK, &mut job).await {
+                    Ok(result) => return result.map(Some).map_err(|e| explain(&format!("{e:#}"))),
+                    Err(_) if cancel.load(Ordering::SeqCst) => return Err("cancelled".into()),
+                    // The proxy changed: dropped here, so it stops asking, and started again.
+                    Err(_) if engine.generation != GENERATION.load(Ordering::SeqCst) => return Ok(None),
+                    Err(_) => {}
+                }
             }
+        })?;
+        if let Some(answer) = answer {
+            break answer;
         }
-    })?;
+    };
     let AddTorrentResponse::ListOnly(list) = answer else { return Err("this torrent is already in the list".into()) };
     let raw: Vec<(Vec<String>, u64, bool)> = list.info.iter_file_details().map(|f| (f.filename.to_vec(), f.len, f.attrs().padding)).collect();
     let single = list.info.info().files.is_none();

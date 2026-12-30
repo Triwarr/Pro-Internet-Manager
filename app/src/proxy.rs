@@ -67,7 +67,7 @@ pub(crate) fn url() -> Option<String> {
     match &*now {
         (Kind::None, _) => None,
         // Not filled in: an address that nobody answers, so nothing goes out directly.
-        (_, None) => Some("http://127.0.0.1:9".into()),
+        (kind, None) => Some(format!("{}://127.0.0.1:9", if *kind == Kind::Socks5 { "socks5h" } else { "http" })),
         (_, url) => url.clone(),
     }
 }

@@ -70,10 +70,10 @@ function row(job) {
   r.text.classList.toggle("error", job.state === "error");
   const running = job.state === "downloading" || job.state === "queued";
   r.action = running ? "pause" : "resume";
-  r.button.hidden = job.state === "done";
+  r.button.hidden = job.state === "done" || job.state === "waiting";
   r.button.textContent = running ? "Pause" : job.state === "error" ? "Retry" : "Resume";
   r.button.setAttribute("aria-label", r.button.textContent + " " + job.name);
-  r.bar.hidden = job.state === "done";
+  r.bar.hidden = job.state === "done" || job.state === "waiting";
   r.bar.value = job.progress;
   r.bar.setAttribute("aria-label", "Progress of " + job.name);
   return r.li;

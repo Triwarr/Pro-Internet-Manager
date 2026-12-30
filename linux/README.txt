@@ -44,7 +44,7 @@ Linux notes
 - Only one copy runs at a time; starting it again brings the running window to the front.
 
 Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
-- Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser bridge >
+- Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser extension >
   install the signed add-on from addons.mozilla.org.
 - Chromium, Chrome, Brave, Vivaldi: open chrome://extensions, turn on Developer mode,
   "Load unpacked" and choose the chromium-extension folder in the install folder.

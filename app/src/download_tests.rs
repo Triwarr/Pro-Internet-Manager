@@ -536,7 +536,7 @@ fn names() {
 fn in_order_and_played_meanwhile() {
     let _turn = turn();
     let folder = Folder::new();
-    let body = bytes(41, 30 * MB);
+    let body = bytes(41, 60 * MB);
     let server = Server::new(slow(body.clone()));
     let mut job = job(&folder, server.url("film.mp4"), 4);
     job.in_order = true;
@@ -553,7 +553,7 @@ fn in_order_and_played_meanwhile() {
     let from = body.len() - 1000;
     assert!(get(format!("bytes={from}-"))[..] == body[from..]);
     assert_eq!(job.status(), Status::Downloading);
-    assert!(job.done.load(Ordering::Relaxed) < 25 * MB as u64, "the end was fetched first");
+    assert!(job.done.load(Ordering::Relaxed) < 50 * MB as u64, "the end was fetched first");
     // The complete file, faster than the download; also over the moment that it is finished.
     assert!(get("bytes=0-".into())[..] == body[..]);
     assert_done(&job, &body);

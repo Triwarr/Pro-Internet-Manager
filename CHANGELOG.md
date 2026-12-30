@@ -16,6 +16,9 @@ What changed in every version of Pro Internet Manager. The app shows this too: *
 - New: the browser can start the app when it is not running. Browser extension 0.4.0, in its settings.
 - Options scroll in a small window.
 - Fixed: pausing and resuming quickly could show "Paused" for a download that was running.
+- Easier words in error messages and in Options, and a wrong link is now said under the box.
+- Fixed: a torrent could show more than 100% while its files were checked.
+- Fixed: a settings file with a mistake is now kept as config.json.bad instead of being lost.
 
 ## 0.6.0 — 2026-12-25
 

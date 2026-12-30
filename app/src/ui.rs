@@ -50,7 +50,7 @@ impl App {
                             (SettingsTab::Folders, "Folders", Icon::Folder),
                             (SettingsTab::Proxy, "Proxy", Icon::Shield),
                             (SettingsTab::Phone, "Phone", Icon::Link),
-                            (SettingsTab::Firefox, "Browser bridge", Icon::Plug),
+                            (SettingsTab::Firefox, "Browser extension", Icon::Plug),
                             (SettingsTab::About, "About", Icon::Info),
                         ] {
                             if nav_row(ui, kind, label, self.settings_tab == tab) {
@@ -121,7 +121,7 @@ impl App {
                                     if check_box(ui, &mut autostart, if cfg!(windows) { "Start with Windows" } else { "Start on login" }).changed() {
                                         crate::autostart::toggle(autostart);
                                     }
-                                    ui.label(RichText::new("Starts minimized when you sign in, so the browser bridge is ready right away.").size(11.5).color(DIM()));
+                                    ui.label(RichText::new("Starts minimized when you sign in, so the browser extension can reach it right away.").size(11.5).color(DIM()));
                                     if let Some(error) = crate::autostart::last_error() {
                                         ui.label(RichText::new(error).size(11.5).color(ERR()));
                                     }
@@ -157,10 +157,9 @@ impl App {
                                         }
                                     }
                                     ui.add_space(4.0);
-                                    ui.label(RichText::new("All colours, icons and helpers live in src/theme.rs; ui.rs only uses them. The choice is stored in config.json.").size(11.5).color(DIM()));
                                 }
                                 SettingsTab::Connection => {
-                                    section_header(ui, "Connection", "Segmented downloads over HTTP Range.");
+                                    section_header(ui, "Connection", "Downloads each file in several parts to go faster.");
                                     ui.horizontal(|ui| {
                                         ui.label(RichText::new("Parallel connections per file").color(TEXT()));
                                         if ui.add(egui::DragValue::new(&mut self.connections).range(1..=16)).changed() {
@@ -231,7 +230,7 @@ impl App {
                                     ui.label(RichText::new("Used once, after a countdown of 30 seconds that you can cancel. Not saved: it is \"Do nothing\" again after a restart.").size(11.5).color(DIM()));
                                 }
                                 SettingsTab::Streams => {
-                                    section_header(ui, "HLS / DASH / YouTube", "Streams are handled by ffmpeg, YouTube links by yt-dlp.");
+                                    section_header(ui, "Videos", "Video streams use ffmpeg, YouTube links use yt-dlp.");
                                     match find_ffmpeg() {
                                         Some(path) => {
                                             chip(ui, OK(), "ffmpeg found");
@@ -298,14 +297,14 @@ impl App {
                                         }
                                     }
                                     ui.add_space(6.0);
-                                    ui.label(RichText::new("Streams are remuxed with ffmpeg -c copy. DRM (Widevine, PlayReady, FairPlay) is not supported.").color(DIM()));
+                                    ui.label(RichText::new("Protected videos (DRM) cannot be downloaded.").color(DIM()));
                                 }
                                 SettingsTab::Torrents => self.torrent_options(ui),
                                 SettingsTab::Folders => self.folder_options(ui),
                                 SettingsTab::Proxy => self.proxy_options(ui),
                                 SettingsTab::Phone => self.phone_options(ui),
                                 SettingsTab::Firefox => {
-                                    section_header(ui, "Browser bridge", "Send downloads from Firefox or a Chromium browser (Chrome, Edge, Brave).");
+                                    section_header(ui, "Browser extension", "Send downloads from Firefox or a Chromium browser (Chrome, Edge, Brave).");
                                     ui.horizontal(|ui| {
                                         field_label(ui, "Status");
                                         match bridge_status() {
@@ -326,7 +325,7 @@ impl App {
                                     self.connection_test_ui(ui, ctx);
                                     ui.add_space(6.0);
                                     ui.label(RichText::new("Firefox").family(semibold()).size(14.0).color(TEXT()));
-                                    numbered(ui, 1, "Install the signed add-on \"Pro Internet Manager Bridge\" (button below, or from the installer's last page).");
+                                    numbered(ui, 1, if cfg!(windows) { "Install the signed add-on \"Pro Internet Manager Bridge\" (button below, or from the installer's last page)." } else { "Install the signed add-on \"Pro Internet Manager Bridge\" (button below)." });
                                     numbered(ui, 2, "Keep Pro Internet Manager running. Closing the window keeps it in the tray.");
                                     numbered(ui, 3, "Within about 15 seconds the status above changes to Connected.");
                                     if action_button(ui, "Get the Firefox add-on", false).clicked() {
@@ -367,7 +366,7 @@ impl App {
                                     ui.add_space(6.0);
                                     ui.label(RichText::new(format!("Version {} - local build  (Help > Check for updates)", crate::update::APP_VERSION)).color(TEXT()));
                                     ui.add_space(4.0);
-                                    ui.label(RichText::new("Segmented HTTP downloads, resume, queue, scheduler, HLS/DASH via ffmpeg, YouTube via yt-dlp, Firefox bridge.").color(TEXT()));
+                                    ui.label(RichText::new("Downloads and torrents, with resume, queue, planner, videos, RSS feeds and control from your phone.").color(TEXT()));
                                     ui.add_space(4.0);
                                     ui.label(RichText::new("Clean-room implementation. No Internet Download Manager code or assets are used.").color(DIM()));
                                 }
@@ -558,7 +557,7 @@ impl App {
                         self.open_updates(&ctx, true);
                         ui.close();
                     }
-                    if ui.button("Sync with latest GitHub version").on_hover_text("Downloads and installs the latest version now and restarts the app").clicked() {
+                    if ui.button("Update now").on_hover_text("Downloads and installs the latest version now and restarts the app").clicked() {
                         self.sync_latest(&ctx);
                         ui.close();
                     }
@@ -596,13 +595,13 @@ impl App {
                     ui.label(RichText::new("by Triwar Design").family(semibold()).size(10.5).color(ACCENT()));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // 0.2.1: bridge status instead of the port number (the port is in Options > Browser bridge).
+                    // 0.2.1: bridge status instead of the port number (the port is in Options > Browser extension).
                     let (color, text, hint) = match bridge_status() {
-                        Some((ago, browser)) => (OK(), "Bridge connected", format!("{browser} extension last seen {ago} s ago.\nOptions > Browser bridge shows the details.")),
+                        Some((ago, browser)) => (OK(), "Extension connected", format!("{browser} extension last seen {ago} s ago.\nOptions > Browser extension shows the details.")),
                         None => (
                             DIM(),
-                            "Bridge not connected",
-                            "No browser extension contacted Pro Internet Manager in the last 75 seconds.\nOptions > Browser bridge explains how to install it.".to_string(),
+                            "Extension not connected",
+                            "No browser extension contacted Pro Internet Manager in the last 75 seconds.\nOptions > Browser extension explains how to install it.".to_string(),
                         ),
                     };
                     let pill = chip(ui, color, text).interact(Sense::click()).on_hover_text(hint);
@@ -635,11 +634,9 @@ impl App {
                                     self.add_torrent_clicked();
                                 }
                             } else if tool_tile(ui, Icon::Add, "Add URL", true, true, "Add the URL from the address field") {
-                                if self.url.trim().is_empty() {
+                                self.add();
+                                if self.url_error {
                                     ui.memory_mut(|m| m.request_focus(egui::Id::unique("pim_url")));
-                                    self.status = "Paste or type a download link in the URL field.".into();
-                                } else {
-                                    self.add();
                                 }
                             }
                             tool_divider(ui);
@@ -764,14 +761,14 @@ impl App {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                     icon(ui.painter(), Icon::Plug, rect, ACCENT());
-                    ui.label(RichText::new("Browser bridge").family(semibold()).size(13.0).color(TEXT()));
+                    ui.label(RichText::new("Browser extension").family(semibold()).size(13.0).color(TEXT()));
                 });
                 match bridge_status() {
                     Some((_, browser)) => ui.label(RichText::new(format!("\u{25cf} Connected ({browser})")).size(11.5).color(OK())),
                     None => ui.label(RichText::new("\u{25cb} Not connected").size(11.5).color(DIM())),
                 };
                 ui.label(RichText::new(if torrents { "Magnet links from the Firefox or Chromium extension arrive here." } else { "Downloads from the Firefox or Chromium extension arrive here with cookies, Referer and User-Agent." }).size(11.0).color(DIM()));
-                if action_button(ui, "Bridge settings", false).clicked() {
+                if action_button(ui, "Extension settings", false).clicked() {
                     self.settings_tab = SettingsTab::Firefox;
                     self.settings_open = true;
                 }
@@ -790,12 +787,22 @@ impl App {
                 field_label(ui, "URL");
                 ui.horizontal(|ui| {
                     let w = (ui.available_width() - 132.0).max(180.0);
-                    ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut self.url).id(egui::Id::unique("pim_url")).hint_text("https://example.com/file.zip").margin(vec2(10.0, 7.0)));
-                    if ui.add_sized([124.0, 32.0], button_widget("Add download", true, 13.0)).clicked() {
+                    let edit = ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut self.url).id(egui::Id::unique("pim_url")).hint_text("https://example.com/file.zip").margin(vec2(10.0, 7.0)));
+                    if edit.changed() {
+                        self.url_error = false;
+                    }
+                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.url.trim().is_empty();
+                    if ui.add_sized([124.0, 32.0], button_widget("Add download", true, 13.0)).clicked() || enter {
                         self.add();
                     }
                 });
                 ui.end_row();
+                if self.url_error {
+                    ui.label("");
+                    let text = if self.url.trim().is_empty() { "Paste or type a download link first." } else { "This is not a link. It starts with http://, https:// or magnet:" };
+                    ui.label(RichText::new(text).size(12.0).color(ERR()));
+                    ui.end_row();
+                }
                 field_label(ui, "Save to");
                 ui.horizontal(|ui| {
                     let w = (ui.available_width() - 268.0).max(160.0);
@@ -902,7 +909,7 @@ impl App {
                                 .size(11.5)
                                 .color(DIM()),
                         );
-                        if ui.add(egui::Button::new(RichText::new("Set up the browser bridge").size(11.5).color(ACCENT())).frame(false)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new("Set up the browser extension").size(11.5).color(ACCENT())).frame(false)).clicked() {
                             actions.push((0, "bridge"));
                         }
                     });
@@ -1026,7 +1033,7 @@ impl App {
                         ui.painter().galley(pos2(col(rate) + 10.0, cy - g.size().y / 2.0), g, c);
                     }
                     // row actions: 0.2.1 only on the hovered or selected row; 0.2.2 failed rows always show Retry + Open log
-                    if hovered || selected || status == Status::Error {
+                    if hovered || selected || matches!(status, Status::Error | Status::Done) {
                         let id = ui.scope_id().with(("row", job.id));
                         let mut bx = col(act) + 8.0;
                         let mut slot = || {

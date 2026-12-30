@@ -360,6 +360,10 @@ impl UdpTrackerClient {
 
         let mut write_buf = [0u8; 1024];
         let len = request.serialize(tid_g.tid, &mut write_buf)?;
+        // Also a client that was made before the proxy was switched on stays quiet.
+        if crate::NO_UDP.load(std::sync::atomic::Ordering::Relaxed) {
+            anyhow::bail!("UDP trackers are off");
+        }
         self.state
             .sock
             .send_to(&write_buf[..len], addr)

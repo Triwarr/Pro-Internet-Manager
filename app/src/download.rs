@@ -542,7 +542,7 @@ fn run(job: &Job, client: &Client, dir: &Path, single: bool) -> Result<Run, Stri
             let total = probe.len.unwrap_or(0);
             let several = !single && probe.ranges && total > SPLIT_FROM && job.connections > 1;
             let in_order = several && job.in_order;
-            let parts = if in_order { (total / (total / 200).clamp(SMALL_PART, 32 * 1024 * 1024)).max(job.connections as u64) as usize } else { job.connections };
+            let parts = if in_order { (total / (total / 64).clamp(2 * SMALL_PART, 64 * 1024 * 1024)).max(job.connections as u64) as usize } else { job.connections };
             let segments = if several { split_ranges(total, parts) } else { vec![(0, total)] };
             let manifest = Manifest { url: job.url.clone(), total, validators: probe.validators, segments, in_order };
             manifest.save(dir)?;

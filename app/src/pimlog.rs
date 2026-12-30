@@ -138,7 +138,28 @@ pub fn scrub(text: &str) -> String {
     out
 }
 
+/// `https://user:password@host` becomes `https://***@host`.
+fn hide_logins(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail.find(|c: char| matches!(c, '/' | '?' | '#' | '"' | '\'') || c.is_whitespace()).unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(login) => {
+                out.push_str("***");
+                rest = &tail[login..];
+            }
+            None => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn scrub_line(line: &str) -> String {
+    let line = &hide_logins(line);
     let lower = line.to_ascii_lowercase();
     for key in HEADER_KEYS {
         if let Some(pos) = lower.find(key) {
@@ -223,4 +244,13 @@ pub fn install_panic_hook() {
         error(format!("PANIC in thread '{thread}' at {location}: {}", scrub(&message)));
         default(info);
     }));
+}
+
+#[cfg(test)]
+mod login_tests {
+    #[test]
+    fn logins_in_addresses() {
+        assert_eq!(super::scrub("get https://me:secret@host/x?a=1 and socks5h://a@b:1"), "get https://***@host/x?a=1 and socks5h://***@b:1");
+        assert_eq!(super::scrub("https://host/a@b and ftp://host"), "https://host/a@b and ftp://host");
+    }
 }

@@ -56,6 +56,15 @@ fn item(job: &Job) -> Option<Item> {
     Some(Item { job: job.clone(), index: Some(index), name: file.path.rsplit('/').next().unwrap_or("video").to_string(), size: file.len })
 }
 
+/// Downloads that were removed from the list: their players stop.
+pub(crate) fn forget(ids: &[u64]) {
+    ITEMS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, i)| !ids.contains(&i.job.id));
+}
+
+fn forgotten(job: u64) -> bool {
+    !ITEMS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(_, i)| i.job.id == job)
+}
+
 pub(crate) fn possible(job: &Job) -> bool {
     matches!(job.status(), Status::Downloading | Status::Paused | Status::Queued) && item(job).is_some()
 }
@@ -176,7 +185,7 @@ impl Source {
             if closed {
                 return Err(gone("the player stopped"));
             }
-            if start.elapsed() > Duration::from_secs(3600) || (item.job.epoch.load(Ordering::SeqCst) > 0 && !item.job.dest.exists()) {
+            if forgotten(item.job.id) || start.elapsed() > Duration::from_secs(3600) || (item.job.epoch.load(Ordering::SeqCst) > 0 && !item.job.dest.exists()) {
                 return Err(gone("the download does not continue"));
             }
             thread::sleep(Duration::from_millis(100));
@@ -264,14 +273,25 @@ pub(crate) fn open(address: &str, player: &str) -> Result<(), String> {
             return Ok(());
         }
     }
-    for program in ["mpv", "vlc", "haruna", "celluloid", "smplayer", "totem"] {
+    #[cfg(target_os = "linux")]
+    for program in ["/var/lib/flatpak/exports/bin/org.videolan.VLC", "/var/lib/flatpak/exports/bin/io.mpv.Mpv"] {
         if start(program, &[address]) {
             return Ok(());
         }
     }
+    for program in ["mpv", "vlc", "haruna", "celluloid", "smplayer", "totem", "dragon"] {
+        if start(program, &[address]) {
+            return Ok(());
+        }
+    }
+    // Opening a play list without a player can start any program, for example a text editor.
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        return Err("no video player found. Install VLC or mpv".into());
+    }
     // A play list opens in the default player; a web address would open the browser.
-    let list = std::env::temp_dir().join("Pro Internet Manager.m3u");
-    fs::write(&list, format!("#EXTM3U\n{address}\n")).map_err(|e| e.to_string())?;
+    // In the own folder and only readable by this user: the address in it is secret.
+    let list = paths::data_file("play.m3u");
+    download::write_atomic(&list, format!("#EXTM3U\n{address}\n").as_bytes()).map_err(|e| e.to_string())?;
     platform::open_path(&list);
     Ok(())
 }

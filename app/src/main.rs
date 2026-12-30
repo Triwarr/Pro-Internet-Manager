@@ -76,6 +76,7 @@ mod tray;
 mod ui;
 mod update;
 mod verify;
+mod waiting;
 mod ytdlp_update;
 
 use download::{filename_from_url, http_download};
@@ -438,6 +439,13 @@ fn human_time(seconds: u64) -> String {
 }
 
 /// 0.2.2: one short line for the row (the complete yt-dlp / ffmpeg / HTTP text stays in pim.log).
+/// Put in front of an error when it happened with a proxy: the row keeps that reason later.
+const THROUGH_PROXY: &str = "[through the proxy]";
+
+fn tagged(error: String) -> String {
+    if proxy::url().is_some() && error.to_ascii_lowercase().contains("error sending request") { format!("{THROUGH_PROXY} {error}") } else { error }
+}
+
 fn short_reason(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
     let known: [(&[&str], &str); 26] = [
@@ -458,7 +466,7 @@ fn short_reason(error: &str) -> String {
         (&["http error 404", "404 not found", "http 404"], "Not found on the server (HTTP 404)"),
         (&["http error 429", "too many requests"], "Too many requests (HTTP 429), try later"),
         (&["timed out", "timeout"], "Connection timed out"),
-        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo"], "Could not connect to the server"),
+        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo", "error sending request"], "Can't reach the website. Check the link and your internet."),
         (&["destination already exists"], "File already exists in the folder"),
         (&[concat!(exe!("yt-dlp"), " not found")], concat!(exe!("yt-dlp"), " is missing")),
         (&[concat!(exe!("ffmpeg"), " is required"), concat!(exe!("ffmpeg"), " not found")], concat!(exe!("ffmpeg"), " is missing")),
@@ -468,7 +476,7 @@ fn short_reason(error: &str) -> String {
         (&["bytes instead of", "the connection ended after"], "The file did not arrive completely, try again"),
         (&["connection lost"], "The connection was lost, try again"),
     ];
-    if lower.contains("error sending request") && proxy::url().is_some() {
+    if lower.contains(THROUGH_PROXY) {
         return "No connection, check Options > Proxy".into();
     }
     for (needles, text) in known {
@@ -586,7 +594,7 @@ fn start(job: &Job) {
                 ));
                 // Paused or started again in the meantime: this error is not of interest any more.
                 if current() {
-                    job.set_error(error);
+                    job.set_error(tagged(error));
                     if job.fail(epoch) {
                         job.end_segments(SEG_FAILED);
                     }
@@ -853,6 +861,11 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     command.arg(&format);
     command.arg("--ffmpeg-location").arg(&ffmpeg);
     proxy::for_child(&mut command);
+    if proxy::is_socks() {
+        // ffmpeg ignores a SOCKS proxy: yt-dlp downloads by itself, live streams are left out, and
+        // when ffmpeg is asked anyway it may only read files.
+        command.args(["--downloader", "native", "--match-filter", "!is_live", "--downloader-args", "ffmpeg_i:-protocol_whitelist file,pipe,crypto,data"]);
+    }
     if speed_limit > 0 {
         command.arg("--limit-rate").arg(speed_limit.to_string());
     }
@@ -1226,6 +1239,8 @@ enum SettingsTab {
 struct App {
     jobs: Vec<Job>,
     url: String,
+    /// The link in the box was not accepted.
+    url_error: bool,
     folder: PathBuf,
     folder_text: String,
     connections: usize,
@@ -1246,6 +1261,7 @@ struct App {
     more: more::Settings,
     more_ui: more_ui::State,
     feeds: feeds::Feeds,
+    waiting: waiting::Waiting,
     settings_open: bool,
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
@@ -1624,7 +1640,7 @@ impl App {
 
     /// `api = false` is used by the `--demo` preview (no local API, no port 18500).
     fn build(api: bool) -> Self {
-        let config = load_config();
+        let (config, unread) = load_config();
         let folder = config
             .folder
             .filter(|p| !p.is_empty())
@@ -1646,6 +1662,7 @@ impl App {
         Self {
             jobs: Vec::new(),
             url: String::new(),
+            url_error: false,
             folder_text: folder.display().to_string(),
             folder,
             connections: config.connections.unwrap_or(8).clamp(1, 16),
@@ -1656,13 +1673,14 @@ impl App {
             schedule_stop: config.schedule_stop.unwrap_or_else(|| "07:00".into()),
             schedule_active: false,
             theme_kind: config.theme.unwrap_or_default(),
-            status: String::new(),
+            status: unread.unwrap_or_default(),
             filter: Filter::All,
             tab: Tab::Downloads,
             torrent_ui: Default::default(),
             more,
             more_ui: Default::default(),
             feeds: Default::default(),
+            waiting: Default::default(),
             browser: files_ui::Browser::new(config.own_file_browser.unwrap_or(cfg!(target_os = "linux"))),
             settings_open: false,
             settings_tab: SettingsTab::General,
@@ -1745,8 +1763,20 @@ impl App {
     }
 
     fn add(&mut self) {
+        // An empty box: a link that was copied is meant.
+        if self.url.trim().is_empty() {
+            let copied = platform::read_clipboard_text().map(|t| t.trim().to_string());
+            match copied.filter(|t| (t.starts_with("http://") || t.starts_with("https://") || t.starts_with("magnet:?")) && !t.contains(char::is_whitespace)) {
+                Some(link) => self.url = link,
+                None => {
+                    self.url_error = true;
+                    return;
+                }
+            }
+        }
         let url = self.url.trim().to_string();
-        if self.add_url(url, Vec::new(), None) {
+        self.url_error = !self.add_url(url, Vec::new(), None);
+        if !self.url_error {
             self.url.clear();
         }
     }
@@ -1868,6 +1898,7 @@ impl App {
             });
         }
         self.jobs.retain(|j| !ids.contains(&j.id));
+        play::forget(ids);
     }
 
     /// Resumes or retries several downloads: at most "maximum active downloads" at once, the
@@ -1901,13 +1932,37 @@ fn parse_clock(value: &str) -> Option<u32> {
     }
 }
 
-fn load_config() -> Config {
-    config_path()
-        .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// The settings, and a message when the file could not be read.
+fn load_config() -> (Config, Option<String>) {
+    let Some((path, text)) = config_path().ok().and_then(|path| fs::read_to_string(&path).ok().map(|text| (path, text))) else {
+        return Default::default();
+    };
+    match read_config(text.trim_start_matches('\u{feff}')) {
+        (config, None) => (config, None),
+        (config, Some(error)) => {
+            // Kept, because the next save writes over the file.
+            let copy = path.with_extension("json.bad");
+            let _ = download::write_atomic(&copy, text.as_bytes());
+            pimlog::error(format!("The settings could not be read ({error}); a copy is in {}", copy.display()));
+            (config, Some("The settings file could not be read, so the normal settings are used. A copy is kept as config.json.bad.".into()))
+        }
+    }
+}
+
+/// With a mistake in the file everything is as new, except that a proxy that was switched on does
+/// not silently go off: it stays on without an address, so nothing goes out until it is filled in.
+fn read_config(text: &str) -> (Config, Option<String>) {
+    match serde_json::from_str(text) {
+        Ok(config) => (config, None),
+        Err(error) => {
+            let mut config = Config::default();
+            let proxy = serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v.pointer("/more/proxy/kind").cloned());
+            if let Some(kind) = proxy.and_then(|k| serde_json::from_value::<proxy::Kind>(k).ok()).filter(|k| *k != proxy::Kind::None) {
+                config.more.get_or_insert_with(Default::default).proxy.kind = kind;
+            }
+            (config, Some(error.to_string()))
+        }
+    }
 }
 
 fn config_path() -> Result<PathBuf, ()> {
@@ -2064,6 +2119,7 @@ fn main() -> eframe::Result {
         app.apply_limits();
         app.load_queue();
         app.load_feeds();
+        app.load_waiting();
         native::refresh();
     }
     app.close_selftest = demo && args.iter().any(|a| a == "--close-selftest");
@@ -2286,3 +2342,14 @@ fn log_selftest() {
     let _ = fs::remove_dir(&dest);
 }
 
+
+#[cfg(test)]
+mod config_tests {
+    #[test]
+    fn a_broken_file_does_not_switch_the_proxy_off() {
+        let (config, error) = super::read_config(r#"{"more":{"proxy":{"kind":"Socks5","port":"no"}}}"#);
+        assert!(error.is_some() && config.more.is_some_and(|m| m.proxy.incomplete()));
+        let (config, error) = super::read_config("{ not json");
+        assert!(error.is_some() && config.more.is_none());
+    }
+}

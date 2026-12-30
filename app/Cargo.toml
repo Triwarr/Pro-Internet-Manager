@@ -50,3 +50,4 @@ lto = "thin"
 # IPv4 fallback, see vendor/README.md.
 [patch.crates-io]
 librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
+librqbit = { path = "vendor/librqbit" }

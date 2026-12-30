@@ -228,12 +228,20 @@ fn valid_origin(origin: &str) -> Option<String> {
     (id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))).then(|| format!("chrome-extension://{id}/"))
 }
 
+/// In the list for the Firefox kind, which has a fixed name instead of an origin.
+const FIREFOX: &str = "firefox";
+
 fn write_all(origins: &[String]) -> std::io::Result<()> {
     let exe = std::env::current_exe()?.display().to_string();
+    let chromium: Vec<String> = origins.iter().filter(|o| *o != FIREFOX).cloned().collect();
     for place in places() {
+        if !(if place.firefox { chromium.len() < origins.len() } else { !chromium.is_empty() }) {
+            remove(&place);
+            continue;
+        }
         std::fs::create_dir_all(&place.folder)?;
         let file = place.folder.join(format!("{NAME}.json"));
-        crate::download::write_atomic(&file, manifest(place.firefox, &exe, origins).as_bytes())?;
+        crate::download::write_atomic(&file, manifest(place.firefox, &exe, &chromium).as_bytes())?;
         #[cfg(windows)]
         for key in place.keys {
             registry(key, Some(&file))?;
@@ -242,29 +250,33 @@ fn write_all(origins: &[String]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The user switched it on or off in the options of the extension with this origin.
+/// The user switched it on or off in the options of the extension with this origin. Each browser
+/// kind is switched by itself.
 pub(crate) fn set(origin: &str, on: bool) -> Result<(), String> {
+    let entry = if origin.starts_with("moz-extension://") { Some(FIREFOX.to_string()) } else { valid_origin(origin) };
+    let Some(entry) = entry else { return Err("unknown extension".into()) };
     let mut origins = known().unwrap_or_default();
+    origins.retain(|o| *o != entry);
     if on {
-        if let Some(origin) = valid_origin(origin) {
-            if !origins.contains(&origin) {
-                origins.push(origin);
-            }
-        }
-        crate::download::write_atomic(&list_file(), origins.join("\n").as_bytes()).and_then(|_| write_all(&origins)).map_err(|e| e.to_string())?;
-        crate::pimlog::info("The browser may start this app: on");
-    } else {
-        for place in places() {
-            let _ = std::fs::remove_file(place.folder.join(format!("{NAME}.json")));
-            #[cfg(windows)]
-            for key in place.keys {
-                let _ = registry(key, None);
-            }
-        }
-        let _ = std::fs::remove_file(list_file());
-        crate::pimlog::info("The browser may start this app: off");
+        origins.push(entry);
     }
+    let saved = if origins.is_empty() {
+        places().iter().for_each(remove);
+        std::fs::remove_file(list_file()).or(Ok(()))
+    } else {
+        crate::download::write_atomic(&list_file(), origins.join("\n").as_bytes()).and_then(|_| write_all(&origins))
+    };
+    saved.map_err(|e| e.to_string())?;
+    crate::pimlog::info(format!("The browser may start this app: {}", if on { "on" } else { "off" }));
     Ok(())
+}
+
+fn remove(place: &Place) {
+    let _ = std::fs::remove_file(place.folder.join(format!("{NAME}.json")));
+    #[cfg(windows)]
+    for key in place.keys {
+        let _ = registry(key, None);
+    }
 }
 
 /// At every start: the app may have moved, or a browser was installed.

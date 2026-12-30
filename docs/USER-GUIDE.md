@@ -83,9 +83,13 @@ Some sites have a feed: a list of their newest torrents that programs can read.
 
 The app looks every 30 minutes while it runs. What was in the feed already is never added by itself, only what comes after.
 
+A torrent from a feed or from your phone first has to send its list of files. Until then it is shown at the top of the Torrents tab, and is tried again when that fails. **Remove** there gives it up.
+
 ## Watch while it downloads
 
 Right-click a video or song that is downloading and choose **Play while downloading**. This works for normal downloads and for torrents. You can jump to another place: that part is fetched first.
+
+On Linux this needs a video player, for example VLC or mpv.
 
 The app uses mpv, VLC or another player that it finds. **Options > Connection > Player** sets your own. For this, new videos and songs are downloaded from front to back; the same page can switch that off. It doesn't work for streams and YouTube.
 
@@ -108,6 +112,8 @@ There is nothing to install on the phone: it opens a page of your own computer i
 
 If the app says that your provider shares one address between customers (CGNAT), nobody can reach your home directly. Use a VPN such as Tailscale: its address appears in the list by itself, and you don't need the outside switch.
 
+The app knows Tailscale, WireGuard (connections whose name starts with `wg`) and ZeroTier. With another VPN that uses addresses starting with 100, switch the outside option on.
+
 **Is it safe?**
 
 - It is off until you switch it on, and always encrypted.
@@ -118,12 +124,12 @@ If the app says that your provider shares one address between customers (CGNAT),
 
 ## Browser extension
 
-![Options, Browser bridge tab, with the steps for each browser](screenshots/options-browser-bridge.png)
+![Options, Browser extension tab, with the steps for each browser](screenshots/options-browser-bridge.png)
 
 With the extension you send downloads straight from the browser, together with your login for that site.
 
 - **Firefox, Zen, LibreWolf, Floorp:** install [Pro Internet Manager Bridge](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/).
-- **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser bridge** shows where it is.
+- **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser extension** shows where it is.
 - **Safari:** there is no extension.
 
 **Start the app by itself:** open the settings of the extension and tick **Start Pro Internet Manager when it is not running** (extension 0.4.0 or newer). Do this while the app runs; the browser asks for permission once. A download then starts the app in the tray. This doesn't work with browsers installed as Flatpak or Snap.
@@ -202,6 +208,8 @@ For a torrent the largest file decides, and you can still change the folder in t
 
 **Options > Proxy** sends downloads, YouTube, feeds and updates through an HTTP or SOCKS5 proxy. Torrents need SOCKS5, and find fewer people that way. Streams (HLS, DASH) need HTTP. What can't use the proxy stops with an error: nothing goes around it.
 
+With SOCKS5, live videos on YouTube cannot be downloaded.
+
 ## File browser
 
 ![The file browser of the app](screenshots/file-browser.png)
@@ -231,7 +239,7 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 ## When something goes wrong
 
 - **Open log** in the download window shows the full reason. Logins are never written to it.
-- **"Bridge not connected":** start the app first, then wait 30 seconds. **Options > Browser bridge > Test connection** shows what is missing.
+- **"Extension not connected":** start the app first, then wait 30 seconds. **Options > Browser extension > Test connection** shows what is missing.
 - **The download starts again from 0:** the file on the server changed, or the server cannot continue downloads. The app never mixes an old and a new file.
 - **"No connection, check Options > Proxy":** the proxy is off, or its address or login is wrong.
 - **YouTube errors:** **Options > Streams > Update yt-dlp now** often helps.

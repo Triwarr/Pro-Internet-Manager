@@ -54,13 +54,11 @@ pub(crate) struct Feeds {
     pub url: String,
     pub selected: usize,
     answers: (Sender<Answer>, Receiver<Answer>),
-    /// Torrents that are added without a window.
-    added: (Sender<Result<torrents::Found, String>>, Receiver<Result<torrents::Found, String>>),
 }
 
 impl Default for Feeds {
     fn default() -> Self {
-        Self { list: Vec::new(), open: false, url: String::new(), selected: 0, answers: mpsc::channel(), added: mpsc::channel() }
+        Self { list: Vec::new(), open: false, url: String::new(), selected: 0, answers: mpsc::channel() }
     }
 }
 
@@ -81,7 +79,10 @@ pub(crate) fn fits(title: &str, include: &str, exclude: &str) -> bool {
 
 /// Name of the feed and its torrents.
 pub(crate) fn parse(text: &str) -> Result<(String, Vec<Item>), String> {
-    // Entities cannot be used to make a small feed huge: the reader stops at a limit.
+    // Own entities can make a small feed huge, and feeds do not need them.
+    if text.contains("<!ENTITY") {
+        return Err("this feed is not safe to read".into());
+    }
     let options = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: 300_000, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(text.trim_start_matches('\u{feff}').trim_start(), options).map_err(|e| format!("this is not a feed ({e})"))?;
     let is = |node: &roxmltree::Node, name: &str| node.is_element() && node.tag_name().name().eq_ignore_ascii_case(name);
@@ -93,7 +94,9 @@ pub(crate) fn parse(text: &str) -> Result<(String, Vec<Item>), String> {
     let channel = root.children().find(|c| is(c, "channel")).unwrap_or(root);
     let name = text_of(channel, "title").unwrap_or_default();
     let mut items = Vec::new();
-    for node in doc.descendants().filter(|n| is(n, "item") || is(n, "entry")) {
+    let entry = |n: &roxmltree::Node| is(n, "item") || is(n, "entry");
+    // An item inside an item is not one; this also keeps a strange feed from taking for ever.
+    for node in doc.descendants().filter(|n| entry(n) && !n.ancestors().skip(1).any(|a| entry(&a))) {
         // The magnet link, a file that is attached, or the link of the item.
         let magnet = node.descendants().filter(|n| n.is_element()).flat_map(|n| n.text().into_iter().chain(n.attributes().filter(|a| matches!(a.name(), "url" | "href" | "value")).map(|a| a.value()))).map(str::trim).find(|t| t.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?")));
         let attached = || {
@@ -147,17 +150,20 @@ impl Feed {
         let mut new = Vec::new();
         for item in &items {
             if !self.seen.contains(&item.id) {
-                self.seen.push(item.id);
                 if !first && self.auto && fits(&item.title, &self.include, &self.exclude) {
+                    // The ones over the limit stay new for the next look.
+                    if new.len() == MOST_AT_ONCE {
+                        continue;
+                    }
                     new.push(item.clone());
                 }
+                self.seen.push(item.id);
             }
         }
         // Everything that is still in the feed stays known.
         let extra = self.seen.len().saturating_sub(5000.max(items.len() * 2));
         self.seen.drain(..extra);
         self.items = items;
-        new.truncate(MOST_AT_ONCE);
         new
     }
 }
@@ -245,56 +251,16 @@ impl App {
                     if !new.is_empty() {
                         pimlog::info(format!("Feed {}: {} new torrent(s)", feed.name, new.len()));
                     }
-                    self.save_feeds();
+                    // First in the list of waiting torrents (which is saved), then remembered as seen.
                     for item in new {
                         self.add_torrent_quietly(&item.link);
                     }
+                    self.save_feeds();
                 }
                 Err(error) => {
                     pimlog::warn(format!("Feed {}: {error}", feed.name));
                     feed.error = Some(error);
                 }
-            }
-        }
-        while let Ok(result) = self.feeds.added.1.try_recv() {
-            match result {
-                Ok(found) => self.add_found(&found),
-                Err(error) => self.status = format!("A torrent could not be added: {}", short_reason(&error)),
-            }
-        }
-    }
-
-    /// With all files and in the normal folder, without a window. For feeds and the phone.
-    pub(crate) fn add_torrent_quietly(&mut self, link: &str) {
-        // Many links in feeds do not end with ".torrent".
-        let source = torrents::Source::of(link, Vec::new()).unwrap_or_else(|| torrents::Source::Link(link.into(), Vec::new()));
-        let done = self.feeds.added.0.clone();
-        thread::spawn(move || {
-            let give_up = Arc::new(AtomicBool::new(false));
-            let result = torrents::inspect_for(&source, &give_up, Duration::from_secs(3600));
-            if let Err(error) = &result {
-                pimlog::warn(format!("Torrent not added: {}: {error}", source.label()));
-            }
-            let _ = done.send(result);
-        });
-    }
-
-    fn add_found(&mut self, found: &torrents::Found) {
-        if self.jobs.iter().any(|j| j.torrent.as_ref().is_some_and(|t| t.hash == found.hash)) {
-            return;
-        }
-        let folder = self.more.folder_for_torrent(found, &self.folder);
-        let _ = if self.folder.is_dir() { fs::create_dir_all(&folder) } else { Ok(()) };
-        let all = (0..found.files.len()).filter(|i| !found.files[*i].padding).collect();
-        match torrents::new_job(found, all, &folder) {
-            Ok(job) => {
-                pimlog::info(format!("Torrent added by itself: '{}' in {}", job.name, folder.display()));
-                self.status = format!("Torrent added: {}", job.name);
-                self.jobs.push(job);
-            }
-            Err(error) => {
-                self.status = format!("The folder cannot be used: {}", short_reason(&error.to_string()));
-                pimlog::error(format!("Torrent not added, {}: {error}", folder.display()));
             }
         }
     }
@@ -329,6 +295,10 @@ mod tests {
         assert!(parse("<html><body/></html>").is_err() && parse("no").is_err());
         let bomb = format!("<!DOCTYPE r [<!ENTITY a \"{}\">{}]><rss><channel><title>&z9;</title></channel></rss>", "x".repeat(50), (0..10).map(|i| format!("<!ENTITY z{i} \"{}\">", if i == 0 { "&a;".repeat(10) } else { format!("&z{};", i - 1).repeat(10) })).collect::<String>());
         assert!(parse(&bomb).is_err());
+        let nested = format!("<rss><channel>{}{}</channel></rss>", "<item><link>magnet:?xt=1</link>".repeat(20_000), "</item>".repeat(20_000));
+        let began = Instant::now();
+        assert_eq!(parse(&nested).map_or(0, |(_, items)| items.len()).min(1), 1);
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -344,6 +314,8 @@ mod tests {
         assert!(feed.take_new(vec![item(9, "linux 9")]).is_empty());
         feed.auto = true;
         assert!(feed.take_new(vec![item(9, "linux 9")]).is_empty(), "switching it on adds nothing old");
-        assert_eq!(feed.take_new((100..200).map(|n| item(n, "linux")).collect()).len(), MOST_AT_ONCE);
+        let many: Vec<_> = (100..130).map(|n| item(n, "linux")).collect();
+        assert_eq!(feed.take_new(many.clone()).len(), MOST_AT_ONCE);
+        assert_eq!(feed.take_new(many).len(), 30 - MOST_AT_ONCE, "the rest comes at the next look");
     }
 }

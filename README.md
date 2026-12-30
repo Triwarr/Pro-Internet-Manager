@@ -41,7 +41,7 @@ implementation: no code, assets or branding from IDM or any other download manag
 - **From your phone**: add links, pause and follow downloads in the browser of your phone, at home and outside.
 - **Organize**: every type of file in its own folder, search, a list of links at once, feeds that add new torrents,
   download at night, and let the computer sleep or shut down when everything is finished.
-- **Anywhere**: the same app on Windows, Linux and Mac, in four themes, with signed updates.
+- **Anywhere**: the same app on Windows, Linux and Mac, in six themes, with signed updates.
 
 ## Download
 
@@ -57,7 +57,7 @@ yt-dlp, ffmpeg and Deno, which are used for videos, are included. More about eac
 
 **The browser extension** is on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/)
 for Firefox, Zen, LibreWolf and Floorp. For Chrome, Edge and Brave it is a folder that comes with the app:
-*Options > Browser bridge* shows the steps. There is no Safari extension.
+*Options > Browser extension* shows the steps. There is no Safari extension.
 
 **Windows says "Windows protected your PC"?** The app isn't signed with a paid certificate, so SmartScreen
 doesn't know it. Choose *More info*, then *Run anyway*. To be sure you have the real file, compare it with
@@ -112,7 +112,7 @@ The downloads in these pictures are samples.
   </tr>
   <tr>
     <td valign="top"><img src="docs/screenshots/link-copied.png" alt="Copied link"><br><b>Copied link</b>: the app offers to download it, when you switch that on</td>
-    <td valign="top"><img src="docs/screenshots/options-browser-bridge.png" alt="Browser bridge"><br><b>Browser bridge</b>: connection status, and the steps for every browser</td>
+    <td valign="top"><img src="docs/screenshots/options-browser-bridge.png" alt="Browser extension"><br><b>Browser extension</b>: connection status, and the steps for every browser</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/screenshots/options-general.png" alt="Options"><br><b>Options</b>: download folder, queue, windows and log file</td>
@@ -189,7 +189,7 @@ The downloads in these pictures are samples.
 - Start on login, and keep running in the system tray (the menu bar on a Mac)
 
 **Looks**
-- Four themes: Pro Lime, Midnight, Graphite and Azeroth, plus *Paper* and *Compact*
+- Six themes: Pro Lime, Midnight, Graphite, Azeroth, *Paper* and *Compact*
 
 ## Install
 

@@ -404,9 +404,21 @@ impl Drop for Slot {
     }
 }
 
+/// Did the connection arrive on a VPN? Providers use 100.64.0.0/10 too, and their other customers
+/// are not "at home".
+fn over_vpn(local: IpAddr) -> bool {
+    use network_interface::NetworkInterfaceConfig;
+    let local = local.to_canonical();
+    network_interface::NetworkInterface::show().unwrap_or_default().iter().any(|card| {
+        let name = card.name.to_ascii_lowercase();
+        ["tailscale", "wg", "utun", "zt", "nordlynx"].iter().any(|n| name.starts_with(n)) && card.addr.iter().any(|a| a.ip() == local)
+    })
+}
+
 fn accept(stream: TcpStream, from: SocketAddr, outside: bool, tls: &Arc<rustls::ServerConfig>, commands: &Sender<Command>, stop: &Arc<AtomicBool>) {
     let ip = from.ip().to_canonical();
-    if !outside && !at_home(ip) {
+    let provider = matches!(ip, IpAddr::V4(v4) if shared_address(v4));
+    if !outside && (!at_home(ip) || (provider && !stream.local_addr().is_ok_and(|a| over_vpn(a.ip())))) {
         pimlog::warn(format!("Phone: refused a connection from outside ({ip})"));
         return;
     }
@@ -525,8 +537,11 @@ fn serve(stream: TcpStream, ip: IpAddr, tls: Arc<rustls::ServerConfig>, commands
             429 => "Too Many Requests",
             _ => "Bad Request",
         };
+        // Without a good key there is nothing to keep the connection open for.
+        let close = matches!(answer.status, 401 | 429);
+        let connection = if close { "Connection: close\r\n" } else { "" };
         let head = format!(
-            "HTTP/1.1 {} {reason}\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n{connection}\r\n",
             answer.status,
             answer.kind,
             answer.body.len()
@@ -537,6 +552,9 @@ fn serve(stream: TcpStream, ip: IpAddr, tls: Arc<rustls::ServerConfig>, commands
         output.write_all(answer.body.as_bytes())?;
         output.flush()?;
         reader.get_mut().sock.until = Instant::now() + REQUEST_TIME;
+        if close {
+            break;
+        }
     }
     let output = reader.get_mut();
     output.conn.send_close_notify();

@@ -150,6 +150,7 @@ fn run(exe: &Path, args: &[&str], timeout: Duration) -> Result<(bool, String), S
     let mut command = Command::new(exe);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.env("PATH", child_path());
+    crate::proxy::for_child(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

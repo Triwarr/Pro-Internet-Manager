@@ -438,7 +438,7 @@ fn window_ui(ui: &mut egui::Ui, job: &Job, details: &mut bool, verify: &mut bool
                     *verify = !*verify;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if action_button(ui, "Cancel", false).on_hover_text("Stop this download (it stays in the list and can be resumed) and close this window").clicked() {
+                    if action_button(ui, "Stop", false).on_hover_text("Stop this download (it stays in the list and can be resumed) and close this window").clicked() {
                         action = Some(Action::Cancel);
                     }
                     let paused = matches!(status, Status::Paused | Status::Queued);

@@ -108,7 +108,12 @@ impl App {
                 self.more_ui.offer = Some((link, Instant::now()));
             }
         }
+        // A proxy counts when the typing in its fields is done.
+        if !ctx.egui_wants_keyboard_input() {
+            proxy::set(&self.more.proxy);
+        }
         self.feeds_step();
+        self.waiting_step();
         // Phone.
         remote::Server::update(&mut self.more_ui.server, &self.more.phone, &self.more_ui.commands.0);
         while let Ok(command) = self.more_ui.commands.1.try_recv() {
@@ -190,6 +195,21 @@ impl App {
                     "speed": if running { j.speed() as u64 } else { 0 }, "eta": if running { j.eta() } else { String::new() },
                 })
             })
+            .collect();
+        // Torrents that are not in the list yet come first.
+        let jobs: Vec<_> = self
+            .waiting
+            .list
+            .iter()
+            .enumerate()
+            .map(|(n, e)| {
+                serde_json::json!({
+                    // Its own numbers, far from the ones of downloads.
+                    "id": (1u64 << 50) + n as u64, "name": e.name, "state": "waiting", "status": e.state(),
+                    "progress": 0, "done": 0, "total": 0, "speed": 0, "eta": "",
+                })
+            })
+            .chain(jobs)
             .collect();
         serde_json::json!({ "jobs": jobs, "slow": self.more.slow.on }).to_string()
     }
@@ -390,7 +410,7 @@ impl App {
         for (kind, text) in [(Kind::None, "No proxy"), (Kind::Http, "HTTP proxy"), (Kind::Socks5, "SOCKS5 proxy")] {
             ui.radio_value(&mut p.kind, kind, RichText::new(text).color(TEXT()));
         }
-        if p.kind != before.kind && p.port == 0 {
+        if p.kind != before.kind && [0, 8080, 1080].contains(&p.port) && p.kind != Kind::None {
             p.port = if p.kind == Kind::Http { 8080 } else { 1080 };
         }
         ui.add_space(6.0);
@@ -400,7 +420,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_sized([260.0, 28.0], egui::TextEdit::singleline(&mut p.host).hint_text("proxy.example.com").margin(vec2(8.0, 5.0)));
                     field_label(ui, "Port");
-                    ui.add_sized([70.0, 28.0], egui::DragValue::new(&mut p.port).range(1..=65535).speed(0.0));
+                    ui.add_sized([70.0, 28.0], egui::DragValue::new(&mut p.port).range(0..=65535).speed(0.0).custom_formatter(|n, _| if n == 0.0 { String::new() } else { format!("{n:.0}") }));
                 });
                 ui.end_row();
                 field_label(ui, "Name");
@@ -422,7 +442,6 @@ impl App {
         note(ui, "The password is saved on this computer in a file that only you can read.");
         if *p != before {
             let password = (p.password != before.password).then(|| p.password.clone());
-            proxy::set(&self.more.proxy);
             if !autostart::is_demo() {
                 if let Some(password) = password {
                     proxy::save_password(&password);

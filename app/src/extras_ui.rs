@@ -354,11 +354,11 @@ impl App {
         self.changelog_open = open && !close;
     }
 
-    /// Help > "Sync with latest GitHub version": check, download, install and restart in one click.
+    /// Help > "Update now": check, download, install and restart in one click.
     pub(crate) fn sync_latest(&mut self, ctx: &egui::Context) {
         self.updates_open = true;
         if !matches!(update::get(&self.update_state), Phase::Checking | Phase::Downloading { .. }) {
-            crate::pimlog::info("Sync with latest GitHub version: started by the user");
+            crate::pimlog::info("Update now: started by the user");
             self.sync_now = true;
             update::sync_async(&self.update_state, self.update_url_text.trim().to_string(), ctx.clone());
         }
@@ -728,7 +728,7 @@ impl App {
             if ui
                 .add_enabled_ui(!running, |ui| action_button(ui, "Test connection", false))
                 .inner
-                .on_hover_text("Tests the local browser bridge, the browser extension and the update server")
+                .on_hover_text("Tests the connection with the browser extension and the update server")
                 .clicked()
             {
                 connection_test_async(&self.conn_test, self.update_url_text.clone(), ctx.clone());

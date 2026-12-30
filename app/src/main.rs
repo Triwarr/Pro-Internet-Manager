@@ -466,7 +466,7 @@ fn short_reason(error: &str) -> String {
         (&["http error 404", "404 not found", "http 404"], "Not found on the server (HTTP 404)"),
         (&["http error 429", "too many requests"], "Too many requests (HTTP 429), try later"),
         (&["timed out", "timeout"], "Connection timed out"),
-        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo", "error sending request"], "Can't reach the website. Check the link and your internet."),
+        (&["connection refused", "actively refused", "error trying to connect", "could not connect", "dns error", "getaddrinfo", "error sending request"], "Can't reach the website"),
         (&["destination already exists"], "File already exists in the folder"),
         (&[concat!(exe!("yt-dlp"), " not found")], concat!(exe!("yt-dlp"), " is missing")),
         (&[concat!(exe!("ffmpeg"), " is required"), concat!(exe!("ffmpeg"), " not found")], concat!(exe!("ffmpeg"), " is missing")),

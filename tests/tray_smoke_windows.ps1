@@ -28,7 +28,8 @@ try {
   Start-Sleep 12
   if ($app.HasExited) { throw 'The app exited before the download started' }
   $idle = [Win]::Titles($app.Id); "Visible while idle: $($idle -join ' | ')"
-  Invoke-RestMethod -Method Post -ContentType 'application/json' -Body '{"url":"http://127.0.0.1:8765/smoke.bin"}' http://127.0.0.1:18500/add | Out-Null
+  & node "$PSScriptRoot\send.js" 'http://127.0.0.1:8765/smoke.bin'
+  if ($LASTEXITCODE) { throw 'The app did not take the download' }
   $seen = $false; $done = $false
   foreach ($i in 1..40) {
     Start-Sleep 1

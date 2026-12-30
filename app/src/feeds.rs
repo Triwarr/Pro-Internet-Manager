@@ -53,12 +53,14 @@ pub(crate) struct Feeds {
     pub open: bool,
     pub url: String,
     pub selected: usize,
+    pub saving: queue::Saving,
+    changes: u64,
     answers: (Sender<Answer>, Receiver<Answer>),
 }
 
 impl Default for Feeds {
     fn default() -> Self {
-        Self { list: Vec::new(), open: false, url: String::new(), selected: 0, answers: mpsc::channel() }
+        Self { list: Vec::new(), saving: Default::default(), changes: 0, open: false, url: String::new(), selected: 0, answers: mpsc::channel() }
     }
 }
 
@@ -145,14 +147,14 @@ fn fetch(url: &str) -> Result<(String, Vec<Item>), String> {
 
 impl Feed {
     /// The items that must be added now; remembers what was seen.
-    fn take_new(&mut self, items: Vec<Item>) -> Vec<Item> {
+    fn take_new(&mut self, items: Vec<Item>, room: usize) -> Vec<Item> {
         let first = !std::mem::replace(&mut self.started, true);
         let mut new = Vec::new();
         for item in &items {
             if !self.seen.contains(&item.id) {
                 if !first && self.auto && fits(&item.title, &self.include, &self.exclude) {
                     // The ones over the limit stay new for the next look.
-                    if new.len() == MOST_AT_ONCE {
+                    if new.len() >= MOST_AT_ONCE.min(room) {
                         continue;
                     }
                     new.push(item.clone());
@@ -169,6 +171,11 @@ impl Feed {
 }
 
 impl Feeds {
+    pub(crate) fn save(&mut self, last: bool) {
+        // Addresses of feeds can hold a personal key: only this user can read the file.
+        self.saving.step(self.changes, last, "The list of feeds", || download::write_atomic(&paths::data_file(FILE), &serde_json::to_vec_pretty(&self.list)?));
+    }
+
     /// Preview.
     pub(crate) fn demo(&mut self) {
         let item = |n: u64, title: &str| Item { title: title.into(), link: format!("magnet:?xt=urn:btih:{n}"), id: n };
@@ -199,16 +206,9 @@ impl App {
         }
     }
 
-    pub(crate) fn save_feeds(&self) {
-        if autostart::is_demo() {
-            return;
-        }
-        // Addresses of feeds can hold a personal key: only this user can read the file.
-        if let Ok(text) = serde_json::to_vec_pretty(&self.feeds.list) {
-            if let Err(error) = download::write_atomic(&paths::data_file(FILE), &text) {
-                pimlog::error(format!("The list of feeds could not be saved: {error}"));
-            }
-        }
+    pub(crate) fn save_feeds(&mut self) {
+        self.feeds.changes += 1;
+        self.save_lists(false);
     }
 
     pub(crate) fn add_feed(&mut self, url: &str) -> bool {
@@ -238,6 +238,7 @@ impl App {
             }
         }
         while let Ok((url, result)) = self.feeds.answers.1.try_recv() {
+            let room = self.waiting_room();
             let Some(feed) = self.feeds.list.iter_mut().find(|f| f.url == url) else { continue };
             feed.busy = false;
             feed.checked = Some(Instant::now());
@@ -247,7 +248,7 @@ impl App {
                     if !name.is_empty() {
                         feed.name = name.chars().take(80).collect();
                     }
-                    let new = feed.take_new(items);
+                    let new = feed.take_new(items, room);
                     if !new.is_empty() {
                         pimlog::info(format!("Feed {}: {} new torrent(s)", feed.name, new.len()));
                     }
@@ -305,17 +306,18 @@ mod tests {
     fn only_new_items() {
         let item = |n: u64, title: &str| Item { title: title.into(), link: format!("magnet:?{n}"), id: n };
         let mut feed = Feed { auto: true, include: "linux".into(), ..Default::default() };
-        assert!(feed.take_new(vec![item(1, "linux 1")]).is_empty());
-        assert_eq!(feed.take_new(vec![item(3, "other"), item(2, "Linux 2"), item(1, "linux 1")]), [item(2, "Linux 2")]);
+        assert!(feed.take_new(vec![item(1, "linux 1")], 500).is_empty());
+        assert_eq!(feed.take_new(vec![item(3, "other"), item(2, "Linux 2"), item(1, "linux 1")], 500), [item(2, "Linux 2")]);
         // Also after a restart, and nothing twice.
         let mut feed: Feed = serde_json::from_str(&serde_json::to_string(&feed).unwrap()).unwrap();
-        assert!(feed.take_new(vec![item(2, "Linux 2"), item(1, "linux 1")]).is_empty());
+        assert!(feed.take_new(vec![item(2, "Linux 2"), item(1, "linux 1")], 500).is_empty());
         feed.auto = false;
-        assert!(feed.take_new(vec![item(9, "linux 9")]).is_empty());
+        assert!(feed.take_new(vec![item(9, "linux 9")], 500).is_empty());
         feed.auto = true;
-        assert!(feed.take_new(vec![item(9, "linux 9")]).is_empty(), "switching it on adds nothing old");
+        assert!(feed.take_new(vec![item(9, "linux 9")], 500).is_empty(), "switching it on adds nothing old");
         let many: Vec<_> = (100..130).map(|n| item(n, "linux")).collect();
-        assert_eq!(feed.take_new(many.clone()).len(), MOST_AT_ONCE);
-        assert_eq!(feed.take_new(many).len(), 30 - MOST_AT_ONCE, "the rest comes at the next look");
+        assert_eq!(feed.take_new(many.clone(), 500).len(), MOST_AT_ONCE);
+        assert!(feed.take_new(many.clone(), 0).is_empty(), "no room: they stay new");
+        assert_eq!(feed.take_new(many, 500).len(), 30 - MOST_AT_ONCE, "the rest comes at the next look");
     }
 }

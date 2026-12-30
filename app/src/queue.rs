@@ -6,6 +6,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,9 @@ struct Saved {
     /// 0.8.0: the name comes from the address; the server may know a better one.
     #[serde(default)]
     guessed: bool,
+    /// 0.8.1: the download folder that the sorted folders are in, until the real name is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<PathBuf>,
     /// 0.6.0
     #[serde(default, skip_serializing_if = "Option::is_none")]
     torrent: Option<SavedTorrent>,
@@ -83,6 +87,7 @@ fn saved(job: &Job) -> Saved {
         refused: job.refused.load(Ordering::Relaxed),
         sha256: job.expected(),
         guessed: job.guessed.load(Ordering::Relaxed),
+        base: job.base.clone().filter(|_| job.guessed.load(Ordering::Relaxed)),
         torrent: job.torrent.as_ref().map(|t| SavedTorrent {
             hash: t.hash.clone(),
             files: t.files.clone(),
@@ -110,6 +115,7 @@ fn restored(saved: Saved) -> Option<Job> {
     let mut job = Job::new(saved.url, saved.folder, saved.name, saved.connections, saved.headers, saved.stream, saved.ytdlp, saved.quality);
     job.uuid = saved.uuid;
     job.guessed.store(saved.guessed, Ordering::Relaxed);
+    job.base = saved.base;
     let share = saved.torrent.as_ref().is_some_and(|t| t.sharing);
     job.torrent = saved.torrent.map(|t| {
         let torrent = torrents::Torrent::new(t.hash, t.files, t.chosen, t.single);
@@ -170,7 +176,7 @@ pub(crate) fn load_from(path: &Path) -> Vec<Job> {
 fn fingerprint(jobs: &[Job]) -> u64 {
     let mut hash = DefaultHasher::new();
     for job in jobs {
-        (&job.uuid, &job.url, job.place(), job.status() as u8, job.total.load(Ordering::Relaxed), job.expected()).hash(&mut hash);
+        (&job.uuid, &job.url, job.place(), job.guessed.load(Ordering::Relaxed), job.status() as u8, job.total.load(Ordering::Relaxed), job.expected()).hash(&mut hash);
         job.torrent.as_ref().map(|t| (t.is_sharing(), &t.chosen, t.uploaded.load(Ordering::Relaxed) >> 26)).hash(&mut hash);
     }
     hash.finish()
@@ -181,8 +187,9 @@ impl App {
         self.jobs = load_from(&paths::data_file(FILE));
         for job in &mut self.jobs {
             job.in_order = self.more.in_order;
+            job.sort_by(&self.more, &self.folder);
         }
-        self.queue_saved = fingerprint(&self.jobs);
+        self.queue_saved.saved = fingerprint(&self.jobs);
         if !self.jobs.is_empty() {
             let open = self.jobs.iter().filter(|j| j.status() == Status::Paused).count();
             pimlog::info(format!("List restored: {} download(s), {open} paused", self.jobs.len()));
@@ -194,17 +201,47 @@ impl App {
     }
 
     /// Runs every frame, also while the window is hidden.
-    pub(crate) fn save_queue(&mut self) {
+    /// `last`: the app closes, so do not wait for the next try.
+    pub(crate) fn save_queue(&mut self, last: bool) {
         if autostart::is_demo() {
             return;
         }
         let now = fingerprint(&self.jobs);
-        if now == self.queue_saved {
+        self.queue_saved.step(now, last, "The list of downloads", || save_to(&paths::data_file(FILE), &self.jobs));
+    }
+}
+
+/// 0.8.1: what is saved of a list. When saving fails it is tried again until it works.
+#[derive(Default)]
+pub(crate) struct Saving {
+    pub saved: u64,
+    next: Option<Instant>,
+    /// For the status line, until it works again.
+    pub problem: Option<String>,
+}
+
+impl Saving {
+    const PAUSE: Duration = Duration::from_secs(5);
+
+    pub(crate) fn step(&mut self, now: u64, last: bool, what: &str, save: impl FnOnce() -> std::io::Result<()>) {
+        if now == self.saved && self.problem.is_none() || !last && self.next.is_some_and(|t| t > Instant::now()) {
             return;
         }
-        self.queue_saved = now;
-        if let Err(error) = save_to(&paths::data_file(FILE), &self.jobs) {
-            pimlog::error(format!("The list of downloads could not be saved: {error}"));
+        match save() {
+            Ok(()) => {
+                if self.problem.take().is_some() {
+                    pimlog::info(format!("{what}: saved again"));
+                }
+                (self.saved, self.next) = (now, None);
+            }
+            Err(error) => {
+                // Once in the log, not every five seconds.
+                if self.problem.is_none() {
+                    pimlog::error(format!("{what} could not be saved: {error}"));
+                }
+                self.problem = Some(format!("{what} could not be saved: {}", short_reason(&error.to_string())));
+                self.next = Some(Instant::now() + Self::PAUSE);
+            }
         }
     }
 }
@@ -222,6 +259,23 @@ fn remove_old_cookie_files() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_is_tried_again() {
+        let mut saving = Saving::default();
+        let full = || Err(std::io::Error::other("disk full"));
+        saving.step(1, false, "The list", full);
+        assert!(saving.saved == 0 && saving.problem.as_deref().is_some_and(|p| p.contains("disk full")));
+        saving.step(1, false, "The list", || panic!("not again right away"));
+        saving.next = Some(Instant::now());
+        saving.step(1, false, "The list", || Ok(()));
+        assert!(saving.saved == 1 && saving.problem.is_none());
+        saving.step(1, false, "The list", || panic!("nothing changed"));
+        saving.step(2, false, "The list", full);
+        // Back to what was saved before: a file that is half there is still written again.
+        saving.step(1, true, "The list", || Ok(()));
+        assert!(saving.problem.is_none());
+    }
 
     #[test]
     fn save_and_load() {
@@ -249,6 +303,26 @@ mod tests {
         assert_eq!(back.iter().map(Job::status).collect::<Vec<_>>(), [Status::Paused, Status::Paused, Status::Done, Status::Error]);
         assert_eq!(back[0].uuid, jobs[0].uuid);
         assert_eq!((back[0].name.as_str(), back[2].total.load(Ordering::Relaxed)), ("a", 100));
+
+        // 0.8.1: not started yet: after a restart the folder still follows from the real name.
+        let rules = more::Settings { sort: true, ..Default::default() };
+        let mut new = Job::new("https://example.org/get.php".into(), dir.clone(), "get.php".into(), 4, Vec::new(), false, false, None);
+        new.guessed.store(true, Ordering::Relaxed);
+        for base in [Some(dir.clone()), None] {
+            new.base = base;
+            let other = dir.join("queue2.json");
+            save_to(&other, std::slice::from_ref(&new)).unwrap();
+            let mut again = load_from(&other).remove(0);
+            assert!(again.sorter.is_none());
+            // Another download folder was chosen meanwhile; without `base` that is not known.
+            let normal = if new.base.is_some() { Path::new("/elsewhere") } else { dir.as_path() };
+            again.sort_by(&rules, normal);
+            let folder = again.sorter.unwrap()("film.mp4");
+            assert!(folder.starts_with(&dir) && folder != dir, "{folder:?}");
+        }
+        new.guessed.store(false, Ordering::Relaxed);
+        new.sort_by(&rules, &dir);
+        assert!(new.sorter.is_none(), "the name is known already");
 
         std::fs::write(&file, text.replace("\"name\": \"a\"", "\"name\": \"../a\"")).unwrap();
         assert_eq!(load_from(&file).len(), 3, "a path in a name is refused");

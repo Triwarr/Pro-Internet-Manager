@@ -689,7 +689,7 @@ impl App {
         let frame = egui::Frame::new().fill(alpha(BAR(), 225)).inner_margin(egui::Margin::symmetric(16, 7));
         egui::Panel::bottom("foot").show_separator_line(false).frame(frame).show(root, |ui| {
             ui.horizontal(|ui| {
-                let problem = self.config_problem.borrow().clone();
+                let problem = self.config_problem.borrow().clone().or_else(|| [&self.queue_saved, &self.waiting.saving, &self.feeds.saving].into_iter().find_map(|s| s.problem.clone()));
                 let (c, t) = if let Some(problem) = problem { (ERR(), problem) } else if self.status.is_empty() { (DIM(), "Ready".to_string()) } else { (TEXT(), self.status.clone()) };
                 ui.painter().circle_filled(ui.cursor().left_center() + vec2(4.0, 0.0), 3.5, if c == DIM() { ACCENT() } else { c });
                 ui.add_space(12.0);
@@ -1354,7 +1354,8 @@ impl eframe::App for App {
             self.add_url(link, Vec::new(), None);
         }
         self.power_step();
-        self.save_queue();
+        self.save_queue(false);
+        self.save_lists(false);
         // 0.8.0: always here. `ui` does not run either while another window covers this one, and
         // then downloads from the browser waited until somebody looked at the app.
         self.receive(ctx);
@@ -1434,7 +1435,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.stop_phone();
-        self.save_queue();
+        self.save_queue(true);
+        self.save_lists(true);
     }
 }
 

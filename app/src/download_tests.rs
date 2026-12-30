@@ -26,11 +26,13 @@ struct Site {
     status: Option<u16>,
     /// More header lines, only with a GET.
     extra: String,
+    /// Also with a HEAD.
+    extra_always: bool,
 }
 
 impl Site {
     fn new(body: Vec<u8>) -> Self {
-        Self { etag: Some(format!("\"{}\"", body.iter().step_by(997).fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64)))), body, modified: None, ranges: true, lie_ranges: false, wrong_range: false, ignore_if_range: false, cut: None, delay: Duration::ZERO, status: None, extra: String::new() }
+        Self { etag: Some(format!("\"{}\"", body.iter().step_by(997).fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64)))), body, modified: None, ranges: true, lie_ranges: false, wrong_range: false, ignore_if_range: false, cut: None, delay: Duration::ZERO, status: None, extra: String::new(), extra_always: false }
     }
 }
 
@@ -96,7 +98,7 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>, log: &Mutex<Vec<String>>, o
     if site.ranges || (head && site.lie_ranges) {
         validators += "Accept-Ranges: bytes\r\n";
     }
-    if !head {
+    if !head || site.extra_always {
         validators += &site.extra;
     }
     let fresh = site.ignore_if_range || headers.get("if-range").is_none_or(|v| Some(v) == site.etag.as_ref() || Some(v) == site.modified.as_ref());
@@ -645,4 +647,29 @@ fn the_name_that_the_server_gives() {
     start(&four);
     assert_eq!(ended(&four), Status::Done, "{:?}", four.error());
     assert_eq!(four.place().1, "get.pdf");
+}
+
+/// 0.8.1: the server gives the name that is in the address already.
+#[test]
+fn the_same_name_gets_no_number() {
+    let server = Server::new(Site { extra: "Content-Disposition: attachment; filename=\"report.pdf\"\r\n".into(), extra_always: true, ..slow(bytes(32, MB)) });
+    server.change(|s| s.delay = Duration::ZERO);
+    let folder = Folder::new();
+    let get = |link: &str| {
+        let job = job(&folder, server.url(link), 4);
+        job.guessed.store(true, Ordering::Relaxed);
+        start(&job);
+        assert_eq!(ended(&job), Status::Done, "{:?}", job.error());
+        job.place().1
+    };
+    assert_eq!(get("report.pdf"), "report.pdf");
+    assert_eq!(folder.files(), ["report.pdf"]);
+    // Only a file that is really there gives a number, and never two.
+    assert_eq!(get("report.pdf"), "report (2).pdf");
+    assert_eq!(get("get.php?id=3"), "report (3).pdf");
+    assert_eq!(folder.files(), ["report (2).pdf", "report (3).pdf", "report.pdf"]);
+    // Other capitals: on Windows and Mac that is the same file.
+    server.change(|s| s.extra = "Content-Disposition: attachment; filename=\"Notes.PDF\"\r\n".into());
+    assert_eq!(get("notes.pdf"), "Notes.PDF");
+    assert_eq!(folder.files().len(), 4);
 }

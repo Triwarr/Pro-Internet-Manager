@@ -266,7 +266,7 @@ cd ProInternetManager-VERSION-linux-x86_64
 
 **The browser.** The app writes a random key (256 bits) to a file that only you can read. The browser gets it through *native messaging*: it starts a second copy of the app, and only passes the answer on to this extension. Every request and answer on port 18500 is encrypted with that key (AES-256-GCM), counts for two minutes and works once. The app answers when the download is in its list. A request without the key, from an older extension or another program, only does something after you say yes. Programs that run under your own account can read the key file, just like your other files.
 
-**A stream.** ffmpeg gets every piece from a small gateway in the app. The gateway adds your login, only for the website it belongs to, so it is never on a command line. It also keeps to the speed limit and the proxy, and it saves the finished pieces, so a stream continues after a pause.
+**A stream.** ffmpeg gets every piece from a small gateway in the app. The gateway adds your login, only for exactly the website it belongs to, so it is never on a command line. It also keeps to the speed limit and the proxy, and it saves the finished pieces, so a stream continues after a pause, also with a new link: every piece is then compared with the server first.
 
 **A torrent.** The engine writes to numbered files in the same `.pim/<uuid>/` folder and never sees a real name; names from a torrent are made safe first. When all chosen files are complete and checked, they get their names. `app/vendor/` has one small library of the engine with two changes: it works on computers without IPv6, and it does not use UDP trackers when there is a proxy.
 

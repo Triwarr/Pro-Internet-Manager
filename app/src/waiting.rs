@@ -78,12 +78,14 @@ type Answer = (String, Result<torrents::Found, String>);
 
 pub(crate) struct Waiting {
     pub list: Vec<Entry>,
+    pub saving: queue::Saving,
+    changes: u64,
     answers: (Sender<Answer>, Receiver<Answer>),
 }
 
 impl Default for Waiting {
     fn default() -> Self {
-        Self { list: Vec::new(), answers: mpsc::channel() }
+        Self { list: Vec::new(), saving: Default::default(), changes: 0, answers: mpsc::channel() }
     }
 }
 
@@ -97,26 +99,44 @@ impl App {
         }
     }
 
-    fn save_waiting(&self) {
+    fn save_waiting(&mut self) {
+        self.waiting.changes += 1;
+        self.save_lists(false);
+    }
+
+    /// 0.8.1: the waiting torrents and the feeds, when they changed. Called often, so a list that
+    /// could not be saved is tried again.
+    pub(crate) fn save_lists(&mut self, last: bool) {
         if autostart::is_demo() {
             return;
         }
-        let links: Vec<&str> = self.waiting.list.iter().map(|e| e.link.as_str()).collect();
-        if let Ok(text) = serde_json::to_vec_pretty(&links) {
-            if let Err(error) = download::write_atomic(&paths::data_file(FILE), &text) {
-                pimlog::error(format!("The list of waiting torrents could not be saved: {error}"));
-            }
-        }
+        let Waiting { list, saving, changes, .. } = &mut self.waiting;
+        saving.step(*changes, last, "The list of waiting torrents", || {
+            let links: Vec<&str> = list.iter().map(|e| e.link.as_str()).collect();
+            download::write_atomic(&paths::data_file(FILE), &serde_json::to_vec_pretty(&links)?)
+        });
+        self.feeds.save(last);
     }
 
     /// With all files and in the normal folder, without a window. For feeds and the phone.
-    pub(crate) fn add_torrent_quietly(&mut self, link: &str) {
-        if self.waiting.list.len() >= MOST || self.waiting.list.iter().any(|e| e.link == link) {
-            return;
+    /// False: too many are waiting.
+    pub(crate) fn add_torrent_quietly(&mut self, link: &str) -> bool {
+        if self.waiting.list.iter().any(|e| e.link == link) {
+            return true;
+        }
+        if self.waiting.list.len() >= MOST {
+            pimlog::warn("Torrent not added: too many are waiting already");
+            return false;
         }
         self.waiting.list.push(Entry::new(link));
         self.save_waiting();
         self.waiting_step();
+        true
+    }
+
+    /// How many more can wait.
+    pub(crate) fn waiting_room(&self) -> usize {
+        MOST.saturating_sub(self.waiting.list.len())
     }
 
     pub(crate) fn forget_waiting(&mut self, index: usize) {

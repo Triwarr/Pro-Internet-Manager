@@ -3,15 +3,16 @@
 //! - cookies and other headers are added here, so they are not on the command line of ffmpeg, where
 //!   other users of the computer could read them; and only the website they belong to gets them;
 //! - the total speed limit counts for streams, and every kind of proxy works;
-//! - pieces that are complete stay on the disk, so a stream continues after a pause.
+//! - pieces that are complete stay on the disk, so a stream continues after a pause, also with a new
+//!   link (0.8.1): a piece is known by its place in the playlist, not only by its address.
 //!
 //! ffmpeg uses the gateway as its HTTP proxy, with a password in an environment variable (only this
 //! user can read that). A web address `https://site/a.ts` is `http://pim.invalid/https/site/a.ts`
 //! there; the playlists are changed to match. That name does not exist outside the gateway.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,43 +44,33 @@ fn outside(url: &str) -> Option<String> {
     (["http", "https"].contains(&scheme) && !rest.is_empty()).then(|| format!("{scheme}://{rest}"))
 }
 
-/// May cookies that were meant for `from` also go to `to`? Only to the same website (and the names
-/// next to it, such as `cdn.` and `www.`), and never from https to http.
-fn same_site(from: &str, to: &str) -> bool {
-    let (Ok(from), Ok(to)) = (reqwest::Url::parse(from), reqwest::Url::parse(to)) else { return false };
-    if from.scheme() == "https" && to.scheme() != "https" {
-        return false;
-    }
-    let (Some(a), Some(b)) = (from.host_str(), to.host_str()) else { return false };
-    if a == b {
-        return true;
-    }
-    if a.parse::<std::net::IpAddr>().is_ok() || a.starts_with('[') {
-        return false;
-    }
-    let labels: Vec<&str> = a.split('.').collect();
-    // `co.uk` and the like are not a website.
-    let last = |n: usize| labels.get(labels.len().wrapping_sub(n)).map_or(0, |l| l.len());
-    let own = if last(1) == 2 && last(2) <= 3 { 3 } else { 2 };
-    labels.len() >= own && (b.ends_with(&format!(".{}", labels[labels.len() - own..].join("."))) || b == labels[labels.len() - own..].join("."))
-}
-
 /// Changes the addresses in an HLS playlist (`base` = where it came from).
-fn hls(text: &str, base: &reqwest::Url) -> String {
-    let point = |uri: &str| base.join(uri.trim()).ok().and_then(|u| inside(u.as_str())).unwrap_or_else(|| uri.to_string());
+///
+/// `places`: every address in it with its place, such as `s12` (piece 12) or `t0` (the first address
+/// in a line with #). A new link to the same stream gives other addresses for the same places.
+fn hls(text: &str, base: &reqwest::Url, places: &mut Vec<(String, String)>) -> String {
+    let (mut pieces, mut tags) = (0, 0);
+    let mut point = |uri: &str, kind: char| {
+        let count = if kind == 's' { &mut pieces } else { &mut tags };
+        *count += 1;
+        let Ok(url) = base.join(uri.trim()) else { return uri.to_string() };
+        let Some(new) = inside(url.as_str()) else { return uri.to_string() };
+        places.push((url.to_string(), format!("{kind}{}", *count - 1)));
+        new
+    };
     let mut out = String::with_capacity(text.len() * 2);
     for line in text.lines() {
         let line = line.trim_end();
         if line.trim_start().is_empty() {
         } else if !line.starts_with('#') {
-            out.push_str(&point(line));
+            out.push_str(&point(line, 's'));
         } else {
             let mut rest = line;
             while let Some(at) = rest.find("URI=\"") {
                 let (before, after) = rest.split_at(at + 5);
                 let Some(end) = after.find('"') else { break };
                 out.push_str(before);
-                out.push_str(&point(&after[..end]));
+                out.push_str(&point(&after[..end], 't'));
                 rest = &after[end..];
             }
             out.push_str(rest);
@@ -91,8 +82,10 @@ fn hls(text: &str, base: &reqwest::Url) -> String {
 
 /// Changes the complete addresses in a DASH manifest. The others are relative to the first BaseURL,
 /// which is added when there is none.
-fn dash(text: &str, base: &reqwest::Url) -> Option<String> {
+fn dash(text: &str, base: &reqwest::Url, known: &mut Bases) -> Option<String> {
     let tree = roxmltree::Document::parse(text).ok()?;
+    let is_query = |a: &str| a.split_once('?').is_some_and(|(_, q)| q.contains('$'));
+    known.with_query = tree.descendants().any(|n| n.tag_name().name() == "SegmentURL" || n.attributes().any(|a| ["media", "initialization"].contains(&a.name()) && is_query(a.value())));
     let point = |uri: &str| {
         let uri = uri.trim();
         let full = if uri.contains("://") { uri.to_string() } else if let Some(rest) = uri.strip_prefix("//") { format!("{}://{rest}", base.scheme()) } else if uri.starts_with('/') { format!("{}{uri}", base.origin().ascii_serialization()) } else { return None };
@@ -123,6 +116,8 @@ fn dash(text: &str, base: &reqwest::Url) -> Option<String> {
         }
     }
     changes.sort_by_key(|(range, _)| range.start);
+    // What is before the first number in a template is the same for all its pieces.
+    known.list = changes.iter().filter_map(|(_, new)| outside(new.trim_start_matches("<BaseURL>").trim_end_matches("</BaseURL>"))).map(|u| u.replace("&amp;", "&").split('$').next().unwrap_or("").to_string()).collect();
     let (mut out, mut at) = (String::with_capacity(text.len() * 2), 0);
     for (range, new) in changes {
         out.push_str(&text[at..range.start]);
@@ -132,6 +127,36 @@ fn dash(text: &str, base: &reqwest::Url) -> Option<String> {
     out.push_str(&text[at..]);
     Some(out)
 }
+
+/// The addresses in a DASH manifest, in order. The pieces are not listed there, but made from these.
+#[derive(Default)]
+struct Bases {
+    list: Vec<String>,
+    /// The part after the ? tells the pieces apart, so it is not just a login.
+    with_query: bool,
+}
+
+impl Bases {
+    /// `b2/video-7.m4s` for a piece below the third address.
+    fn place(&self, url: &str) -> Option<String> {
+        if let Some(n) = self.list.iter().position(|b| b == url) {
+            return Some(format!("b{n}"));
+        }
+        let path = |u: &str| u.split('?').next().unwrap_or("").len();
+        // The longest one that fits; the first of equal ones.
+        let (n, base) = self.list.iter().enumerate().filter(|(_, b)| !b.contains('?') && url.starts_with(b.as_str())).min_by_key(|(n, b)| (usize::MAX - b.len(), *n))?;
+        let rest = if self.with_query { &url[base.len()..] } else { &url[base.len()..path(url).max(base.len())] };
+        Some(format!("b{n}/{rest}"))
+    }
+}
+
+/// Only a digest: an address can hold a login.
+fn digest(text: &str) -> String {
+    link::hex(&sha2::Sha256::digest(text.as_bytes()))
+}
+
+/// So much of the end of a piece is compared when its address is new.
+const COMPARE: u64 = 4096;
 
 /// A piece on the disk: what the server said about it. It is complete when the file has `len` bytes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -143,6 +168,9 @@ struct Piece {
     kind: String,
     range: Option<String>,
     can_continue: bool,
+    /// Digest of the address it came from. Empty: from 0.8.0, then the address is in the file name.
+    #[serde(default)]
+    url: String,
     #[serde(flatten)]
     validators: Validators,
 }
@@ -157,6 +185,9 @@ struct Inner {
     /// Pieces that are being written now.
     busy: Mutex<HashSet<String>>,
     problem: Mutex<Option<String>>,
+    /// Address -> place, from the HLS playlists; and the DASH manifest.
+    places: Mutex<HashMap<String, String>>,
+    bases: Mutex<Bases>,
 }
 
 pub(crate) struct Gateway {
@@ -180,6 +211,8 @@ impl Gateway {
             live: AtomicBool::new(false),
             busy: Default::default(),
             problem: Default::default(),
+            places: Mutex::new([(job.url.clone(), "start".to_string())].into()),
+            bases: Default::default(),
         });
         let own = inner.clone();
         let thread = std::thread::spawn(move || {
@@ -298,7 +331,8 @@ impl Inner {
     }
 
     fn request(&self, url: &str, range: Option<&str>, if_range: Option<&str>) -> Result<Response, String> {
-        let trusted = same_site(&self.job.url, url);
+        // Cookies belong to exactly this website, not to the names next to it.
+        let trusted = crate::refresh::same_origin(&self.job.url, url);
         let headers: Vec<_> = self.job.headers.iter().filter(|(n, _)| trusted || !crate::refresh::is_login(n)).cloned().collect();
         let mut request = with_headers(self.client.get(url), &headers);
         for (name, value) in [(header::RANGE, range), (header::IF_RANGE, if_range)] {
@@ -332,9 +366,40 @@ impl Inner {
         !self.stopped()
     }
 
+    /// The place of an address in the playlist.
+    fn place(&self, url: &str) -> Option<String> {
+        let places = self.places.lock().unwrap_or_else(|e| e.into_inner());
+        places.get(url).cloned().or_else(|| self.bases.lock().unwrap_or_else(|e| e.into_inner()).place(url))
+    }
+
+    /// Is a complete piece on the disk also what is at a new address? Compares the size and the
+    /// end with the server, so pieces of two videos are never mixed.
+    fn still_the_same(&self, url: &str, piece: &Piece, len: u64, file: &Path) -> bool {
+        if len <= COMPARE {
+            return false;
+        }
+        let (from, to) = (piece.from + len - COMPARE, piece.from + len - 1);
+        let Ok(answer) = self.request(url, Some(&format!("bytes={from}-{to}")), None) else { return false };
+        let whole = piece.range.as_deref().map_or(Some(len), |r| r.rsplit('/').next().and_then(|t| t.trim().parse().ok()));
+        if answer.status().as_u16() != 206 || whole.is_none() || content_range(answer.headers()) != Some((from, to, whole)) {
+            return false;
+        }
+        let mut remote = Vec::new();
+        let mut local = Vec::new();
+        let read = File::open(file).and_then(|mut f| f.seek(SeekFrom::Start(len - COMPARE)).and_then(|_| f.read_to_end(&mut local)));
+        read.is_ok() && answer.take(COMPARE + 1).read_to_end(&mut remote).is_ok() && local.len() as u64 == COMPARE && remote == local
+    }
+
     fn fetch(&self, client: &mut TcpStream, url: &str, range: Option<&str>) -> std::io::Result<()> {
-        let key = link::hex(&sha2::Sha256::digest(format!("{url}\n{}", range.unwrap_or("")).as_bytes()));
+        let range_text = range.unwrap_or("");
+        let old = digest(&format!("{url}\n{range_text}"));
+        let place = self.place(url);
+        let key = place.map_or_else(|| old.clone(), |place| digest(&format!("place {place}\n{range_text}")));
         let file = self.folder.join(&key);
+        let from_080 = self.folder.join(&old);
+        if key != old && !file.exists() && from_080.exists() {
+            let _ = fs::rename(from_080.with_extension("json"), file.with_extension("json")).and_then(|_| fs::rename(&from_080, &file));
+        }
         // A second request for the same piece at the same time does not touch the file.
         let mine = self.busy.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
         let result = self.piece(client, url, range, mine.then_some(file.as_path()));
@@ -349,8 +414,14 @@ impl Inner {
         if let (Some(file), Some(info)) = (file, &info) {
             let known = fs::read(info).ok().and_then(|t| serde_json::from_slice::<Piece>(&t).ok());
             let have = size_of(file);
-            if let Some((piece, len)) = known.and_then(|p| p.len.map(|len| (p, len))) {
-                if have == len || (have > 0 && have < len && piece.can_continue && piece.validators.if_range().is_some()) {
+            if let Some((mut piece, len)) = known.and_then(|p| p.len.map(|len| (p, len))) {
+                let mut same = piece.url.is_empty() || piece.url == digest(url);
+                if !same && have == len && self.still_the_same(url, &piece, len, file) {
+                    same = true;
+                    piece.url = digest(url);
+                    let _ = fs::write(info, serde_json::to_vec(&piece)?);
+                }
+                if same && have == len || (same && have > 0 && have < len && piece.can_continue && piece.validators.if_range().is_some()) {
                     // The first bytes go to ffmpeg right away; the rest is fetched.
                     head(client, &piece)?;
                     std::io::copy(&mut File::open(file)?.take(have), client)?;
@@ -384,7 +455,7 @@ impl Inner {
         let seen = String::from_utf8_lossy(&start);
         let is_hls = seen.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U");
         if is_hls || seen.contains("<MPD") {
-            return self.playlist(client, answer, start, is_hls);
+            return self.playlist(client, url, answer, start, is_hls);
         }
         let headers = answer.headers();
         let text = |name| headers.get(name).and_then(|v: &header::HeaderValue| v.to_str().ok()).map(str::to_string);
@@ -396,6 +467,7 @@ impl Inner {
             kind: text(header::CONTENT_TYPE).unwrap_or_else(|| "application/octet-stream".into()).replace(['\r', '\n'], ""),
             range: text(header::CONTENT_RANGE),
             can_continue: part.is_some() || text(header::ACCEPT_RANGES).is_some_and(|v| v.contains("bytes")),
+            url: digest(url),
             validators: Validators::of(headers),
         };
         head(client, &piece)?;
@@ -516,7 +588,7 @@ impl Inner {
         }
     }
 
-    fn playlist(&self, client: &mut TcpStream, mut answer: Response, start: Vec<u8>, is_hls: bool) -> std::io::Result<()> {
+    fn playlist(&self, client: &mut TcpStream, url: &str, mut answer: Response, start: Vec<u8>, is_hls: bool) -> std::io::Result<()> {
         let base = answer.url().clone();
         let mut body = start;
         if (&mut answer).take(LARGEST_PLAYLIST).read_to_end(&mut body).is_err() {
@@ -527,12 +599,20 @@ impl Inner {
             if text.contains("#EXTINF") && !text.contains("#EXT-X-ENDLIST") {
                 self.live.store(true, Ordering::Relaxed);
             }
-            hls(text.trim_start_matches('\u{feff}'), &base)
+            let mut found = Vec::new();
+            let new = hls(text.trim_start_matches('\u{feff}'), &base, &mut found);
+            let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(parent) = places.get(url).cloned() {
+                for (address, place) in found {
+                    places.entry(address).or_insert_with(|| format!("{parent}/{place}"));
+                }
+            }
+            new
         } else {
             if text.contains("type=\"dynamic\"") || text.contains("type='dynamic'") {
                 self.live.store(true, Ordering::Relaxed);
             }
-            match dash(text.trim_start_matches('\u{feff}'), &base) {
+            match dash(text.trim_start_matches('\u{feff}'), &base, &mut self.bases.lock().unwrap_or_else(|e| e.into_inner())) {
                 Some(text) => text,
                 None => {
                     self.fail("the list of this stream cannot be read".into());

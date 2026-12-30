@@ -230,14 +230,14 @@ impl App {
         });
     }
 
-    /// Opens the window where the files are chosen.
-    pub(crate) fn add_torrent(&mut self, source: Source) {
+    /// Opens the window where the files are chosen. False: not added; the status line says why.
+    pub(crate) fn add_torrent(&mut self, source: Source) -> bool {
         pimlog::info(format!("Torrent: {}", source.label()));
         self.show_tab(Tab::Torrents);
         crate::tray::show_main();
         if self.torrent_ui.adding.len() >= 50 {
             self.status = "Too many torrents are waiting to be added.".into();
-            return;
+            return false;
         }
         let adding = Adding {
             source,
@@ -252,6 +252,7 @@ impl App {
             load(&adding, None);
         }
         self.torrent_ui.adding.push_back(adding);
+        true
     }
 
     fn choose_files(&mut self, job: &Job) {
@@ -407,7 +408,9 @@ impl App {
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         for file in files {
             match Source::of(&file.display().to_string(), Vec::new()) {
-                Some(source) => self.add_torrent(source),
+                Some(source) => {
+                    self.add_torrent(source);
+                }
                 None => self.status = "Only .torrent files can be dropped here.".into(),
             }
         }

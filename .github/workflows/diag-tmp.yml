@@ -24,5 +24,8 @@ jobs:
       - run: |
           rustc --version; nproc; ls -la ~/.config 2>/dev/null || true
           cargo test --release --locked --no-run
-          for i in 1 2 3 4 5 6 7 8; do cargo test --release --locked torrents::tests::torrents 2>&1 | tail -40; done
-          uname -a; df -T /tmp . | cat; free -m; ip addr | grep inet
+          show() { grep -E "INERR|PEERERR|Nobody|test result|torrents::tests::torrents" /tmp/o | cut -c1-400 || true; }
+          echo FIRSTALONE; cargo test --release --locked torrents::tests::torrents > /tmp/o 2>&1 || true; show
+          for i in 1 2 3; do echo FULL $i; cargo test --release --locked > /tmp/o 2>&1 || true; show; done
+          echo THENALONE; cargo test --release --locked torrents::tests::torrents > /tmp/o 2>&1 || true; show
+          ls -laR "$HOME/.config/Pro Internet Manager" | head -40 || true; ls /tmp | head -40; ps aux | grep -i rust_down || true

@@ -54,6 +54,20 @@ fn answers() -> bool {
         .unwrap_or(false)
 }
 
+/// The app must not get the pipes of the browser: they would stay open as long as the app runs, and
+/// the browser would keep waiting.
+#[cfg(windows)]
+fn keep_pipes() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+        if !handle.is_null() {
+            // SAFETY: a standard handle of this process; only a flag is changed.
+            unsafe { SetHandleInformation(handle as _, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}
+
 fn start_app() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     #[cfg(target_os = "macos")]
@@ -69,6 +83,7 @@ fn start_app() -> std::io::Result<()> {
     {
         use std::os::windows::process::CommandExt;
         // Outside the job of the browser, which would end the app together with this copy.
+        keep_pipes();
         const BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         if command().creation_flags(BREAKAWAY_FROM_JOB).spawn().is_ok() {
             return Ok(());

@@ -23,4 +23,6 @@ jobs:
         run: cargo build --release --locked
       - run: |
           rustc --version; nproc; ls -la ~/.config 2>/dev/null || true
-          for i in 1 2 3; do cargo test --release --locked torrents::tests::torrents 2>&1 | tail -60; done
+          cargo test --release --locked --no-run
+          for i in 1 2 3 4 5 6 7 8; do cargo test --release --locked torrents::tests::torrents 2>&1 | tail -40; done
+          uname -a; df -T /tmp . | cat; free -m; ip addr | grep inet

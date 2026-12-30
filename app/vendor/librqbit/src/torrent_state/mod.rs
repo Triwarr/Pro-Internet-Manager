@@ -291,16 +291,21 @@ impl ManagedTorrent {
         &self,
         duration: Duration,
     ) -> Option<Arc<TorrentStateLive>> {
-        timeout(duration, self.wait_until_initialized())
-            .await
-            .ok()?
-            .ok()?;
-        eprintln!("STATE {}", self.with_state(|s| s.name().to_string()));
-        self.live()
+        let begin = std::time::Instant::now();
+        let first = timeout(duration, self.wait_until_initialized()).await;
+        let live = self.live();
+        if live.is_none() {
+            let name = self.with_state(|s| match s { ManagedTorrentState::Error(e) => format!("error {e:?}"), s => s.name().to_string() });
+            eprintln!("NOTLIVE after {:?}: {first:?}, state {name}, paused {}", begin.elapsed(), self.locked.read().paused);
+            for ms in [1u64, 10, 100, 1000] {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                eprintln!("  +{ms} ms: state {}", self.with_state(|s| s.name().to_string()));
+            }
+        }
+        live
     }
 
     fn stop_with_error(&self, error: anyhow::Error) {
-        eprintln!("FATAL {error:?}");
         let mut g = self.locked.write();
 
         match g.state.take() {
@@ -404,7 +409,6 @@ impl ManagedTorrent {
                                         return Ok(());
                                     }
 
-                                    eprintln!("INITERR {err:?}");
                                     let result = anyhow::anyhow!("{:?}", err);
                                     t.locked.write().state = ManagedTorrentState::Error(err);
                                     t.state_change_notify.notify_waiters();

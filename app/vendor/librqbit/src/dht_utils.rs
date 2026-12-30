@@ -85,7 +85,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 match done {
                     Some(Ok((info, info_bytes))) => return ReadMetainfoResult::Found { info, info_bytes, seen, rx: addrs },
                     Some(Err(e)) => {
-                        eprintln!("PEERERR {:?} {:#}", std::time::SystemTime::now(), e);
+                        debug!("{:#}", e);
                     },
                     None => unreachable!()
                 }

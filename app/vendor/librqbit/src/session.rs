@@ -959,14 +959,7 @@ impl Session {
         let live = torrent
             .live_wait_initializing(Duration::from_secs(5))
             .await
-            .with_context(|| {
-                let look = || torrent.with_state(|s| match s { crate::torrent_state::ManagedTorrentState::Error(e) => format!("error {e:?}"), s => s.name().to_string() });
-                let first = look();
-                std::thread::sleep(Duration::from_millis(5));
-                let second = look();
-                std::thread::sleep(Duration::from_millis(500));
-                format!("torrent {id} is not live: {first} / 5 ms {second} / 500 ms {}, live() {}", look(), torrent.live().is_some())
-            })?;
+            .with_context(|| format!("torrent {id} is not live, ignoring connection"))?;
 
         Ok((
             live,
@@ -1001,7 +994,7 @@ impl Session {
                             futs.push(
                                 session.check_incoming_connection(addr, A::KIND, Box::new(read), Box::new(write))
                                     .map_err(|e| {
-                                        eprintln!("INERR {:?} {e:#}", std::time::SystemTime::now());
+                                        debug!("error checking incoming connection: {e:#}");
                                         e
                                     })
                                     .instrument(span)

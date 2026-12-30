@@ -24,6 +24,9 @@ fn no_parts(dir: &Path) -> bool {
 /// One test, because the engine and the settings are shared by the whole process.
 #[test]
 fn torrents() {
+    if std::env::var_os("RUST_LOG").is_some() {
+        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).init();
+    }
     let _turn = crate::download::LIMIT_TEST.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: set before the engine starts; no other test reads or writes these variables.
     unsafe {

@@ -162,6 +162,27 @@ impl Feed {
     }
 }
 
+impl Feeds {
+    /// Preview.
+    pub(crate) fn demo(&mut self) {
+        let item = |n: u64, title: &str| Item { title: title.into(), link: format!("magnet:?xt=urn:btih:{n}"), id: n };
+        self.open = true;
+        self.list = vec![
+            Feed {
+                name: "Linux releases".into(),
+                url: "https://example.org/linux.xml".into(),
+                include: "amd64|x86_64".into(),
+                exclude: "beta".into(),
+                auto: true,
+                items: vec![item(1, "ubuntu-26.10-desktop-amd64.iso"), item(2, "debian-13.3.0-amd64-netinst.iso"), item(3, "debian-13.3.0-arm64-netinst.iso"), item(4, "archlinux-2026.12.01-x86_64.iso"), item(5, "fedora-44-beta-x86_64.iso")],
+                checked: Some(Instant::now()),
+                ..Default::default()
+            },
+            Feed { name: "Free films".into(), url: "https://example.org/films.xml".into(), ..Default::default() },
+        ];
+    }
+}
+
 impl App {
     pub(crate) fn load_feeds(&mut self) {
         if let Ok(text) = fs::read_to_string(paths::data_file(FILE)) {

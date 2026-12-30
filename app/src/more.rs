@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
-use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
 
 use super::*;
@@ -29,7 +28,7 @@ pub(crate) struct Rule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Slow {
-    /// Switched on by hand (tray or Options).
+    /// By hand (tray or Options), or by the hours below.
     pub on: bool,
     /// KB per second.
     pub limit: u64,
@@ -55,8 +54,7 @@ pub(crate) fn within(start: &str, stop: &str, minute: u32) -> bool {
 
 impl Slow {
     pub(crate) fn active(&self) -> bool {
-        let now = Local::now();
-        self.on || (self.hours && within(&self.start, &self.stop, now.hour() * 60 + now.minute()))
+        self.on
     }
 }
 
@@ -73,6 +71,7 @@ pub(crate) struct Settings {
     /// Program that plays them; empty = find one.
     pub player: String,
     pub proxy: proxy::Settings,
+    pub phone: remote::Settings,
 }
 
 impl Default for Settings {
@@ -93,6 +92,7 @@ impl Default for Settings {
             in_order: true,
             player: String::new(),
             proxy: proxy::Settings::default(),
+            phone: remote::Settings::default(),
         }
     }
 }

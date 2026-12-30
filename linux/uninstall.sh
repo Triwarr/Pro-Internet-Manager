@@ -9,5 +9,10 @@ rm -f "$DATA/applications/pro-internet-manager.desktop" \
       "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pro-internet-manager.desktop"
 [ -L "$HOME/.local/bin/pro-internet-manager" ] && rm -f "$HOME/.local/bin/pro-internet-manager"
 [ -d "$DEST" ] && rm -rf "$DEST"
+# "Start the app from the browser" (browser extension).
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+for d in "$HOME"/.mozilla "$HOME"/.librewolf "$HOME"/.zen "$HOME"/.floorp "$HOME"/.waterfox "$CONF"/{mozilla,zen,librewolf,google-chrome,google-chrome-beta,chromium,microsoft-edge,BraveSoftware/Brave-Browser,vivaldi,opera}; do
+  rm -f "$d"/{native-messaging-hosts,NativeMessagingHosts}/io.github.triwarr.pro_internet_manager.json
+done
 update-desktop-database "$DATA/applications" >/dev/null 2>&1 || true
 echo "Pro Internet Manager removed. Settings kept in ${XDG_CONFIG_HOME:-$HOME/.config}/Pro Internet Manager"

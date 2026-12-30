@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{paths, pimlog, unix_now};
+use crate::{pimlog, unix_now};
 
 const PHONES: &str = "phones.json";
 const CERTIFICATE: &str = "phone-certificate.pem";
@@ -106,17 +106,28 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn with<T>(f: impl FnOnce(&mut Shared) -> T) -> T {
     let mut shared = lock(&SHARED);
     f(shared.get_or_insert_with(|| {
-        let phones = std::fs::read_to_string(paths::data_file(PHONES)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let phones = std::fs::read_to_string(data_file(PHONES)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         Shared { phones, ..Default::default() }
     }))
 }
 
 fn save(phones: &[Phone]) {
     if let Ok(text) = serde_json::to_vec_pretty(phones) {
-        if let Err(error) = crate::download::write_atomic(&paths::data_file(PHONES), &text) {
+        if let Err(error) = crate::download::write_atomic(&data_file(PHONES), &text) {
             pimlog::error(format!("The list of phones could not be saved: {error}"));
         }
     }
+}
+
+#[cfg(not(test))]
+use crate::paths::data_file;
+
+/// Tests never touch the files of the user.
+#[cfg(test)]
+fn data_file(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("pim-phone-test-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&folder);
+    folder.join(name)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -205,7 +216,7 @@ pub(crate) fn home_addresses() -> Vec<(Ipv4Addr, String)> {
 
 /// SHA-256 of the certificate, as browsers show it.
 pub(crate) fn fingerprint() -> Option<String> {
-    let pem = std::fs::read_to_string(paths::data_file(CERTIFICATE)).ok()?;
+    let pem = std::fs::read_to_string(data_file(CERTIFICATE)).ok()?;
     let der = rustls_pem(&pem)?;
     Some(Sha256::digest(&der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
 }
@@ -220,7 +231,7 @@ fn rustls_pem(pem: &str) -> Option<Vec<u8>> {
 
 fn certificate() -> Result<(Vec<u8>, Vec<u8>), String> {
     use rustls::pki_types::{PrivateKeyDer, pem::PemObject};
-    let (file, private) = (paths::data_file(CERTIFICATE), paths::data_file(PRIVATE));
+    let (file, private) = (data_file(CERTIFICATE), data_file(PRIVATE));
     // Made again long before it ends; phones then show the warning once more.
     const DAYS: i64 = 800;
     let fresh = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() < (DAYS as u64 - 60) * 86400);
@@ -289,7 +300,7 @@ fn shared_address(ip: Ipv4Addr) -> bool {
 impl Server {
     /// Starts, stops or changes the server so that it fits the settings.
     pub(crate) fn update(slot: &mut Option<Server>, settings: &Settings, commands: &Sender<Command>) {
-        if slot.as_ref().is_some_and(|s| s.settings == *settings) || (slot.is_none() && !settings.on) {
+        if slot.as_ref().is_some_and(|s| s.settings == Settings { address: s.settings.address.clone(), ..settings.clone() }) || (slot.is_none() && !settings.on) {
             return;
         }
         *slot = None;
@@ -592,10 +603,15 @@ fn handle(request: &Request, ip: IpAddr, commands: &Sender<Command>) -> Answer {
     let body: serde_json::Value = if request.body.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&request.body).unwrap_or_default() };
     if (request.method.as_str(), request.path.as_str()) == ("POST", "/api/pair") {
         let given = body.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        let old = request.key.as_deref().map(hash);
         let key = with(|s| {
             let fits = s.code.as_ref().is_some_and(|(code, made)| made.elapsed() < CODE_TIME && same(code, given));
             fits.then(|| {
                 s.code = None;
+                // The same phone again: a new key in the place of the old one.
+                if let Some(old) = &old {
+                    s.phones.retain(|p| !same(&p.hash, old));
+                }
                 let key = secret(32);
                 let base = device_name(&request.agent);
                 let name = (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !s.phones.iter().any(|p| p.name == *n)).unwrap_or_default();
@@ -667,6 +683,22 @@ fn link(text: &str) -> Option<String> {
 
 /// Opens the port and keeps it open until `stop`.
 fn open_router(port: u16, stop: &AtomicBool) {
+    OPEN_PORTS.fetch_add(1, Ordering::SeqCst);
+    keep_open(port, stop);
+    OPEN_PORTS.fetch_sub(1, Ordering::SeqCst);
+}
+
+static OPEN_PORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// At the end of the app: a moment for closing the port of the router. It closes by itself after an hour.
+pub(crate) fn wait_for_router() {
+    let begin = Instant::now();
+    while OPEN_PORTS.load(Ordering::SeqCst) > 0 && begin.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn keep_open(port: u16, stop: &AtomicBool) {
     let mut gateway = None;
     let mut last = None;
     loop {
@@ -700,7 +732,8 @@ fn open_router(port: u16, stop: &AtomicBool) {
 
 fn open_port(port: u16, slot: &mut Option<igd_next::Gateway>) -> Result<String, String> {
     if slot.is_none() {
-        let options = igd_next::SearchOptions { timeout: Some(Duration::from_secs(6)), ..Default::default() };
+        let mut options = igd_next::SearchOptions::default();
+        options.timeout = Some(Duration::from_secs(6));
         *slot = Some(igd_next::search_gateway(options).map_err(|_| "the router does not open ports for apps (UPnP is off)".to_string())?);
     }
     let Some(gateway) = slot.as_ref() else { return Err("no router".into()) };

@@ -47,7 +47,10 @@ mod default_app;
 mod download;
 mod extras_ui;
 mod files_ui;
+mod feeds;
 mod more;
+mod more_ui;
+mod native;
 mod import_ui;
 mod paths;
 mod pimlog;
@@ -58,6 +61,7 @@ mod progress_ui;
 mod proxy;
 mod queue;
 mod refresh;
+mod remote;
 mod theme;
 mod torrent_ui;
 mod torrents;
@@ -464,6 +468,9 @@ fn short_reason(error: &str) -> String {
         (&["bytes instead of", "the connection ended after"], "The file did not arrive completely, try again"),
         (&["connection lost"], "The connection was lost, try again"),
     ];
+    if lower.contains("error sending request") && proxy::url().is_some() {
+        return "No connection, check Options > Proxy".into();
+    }
     for (needles, text) in known {
         if needles.iter().any(|n| lower.contains(n)) {
             return text.to_string();
@@ -1209,6 +1216,9 @@ enum SettingsTab {
     Scheduler,
     Streams,
     Torrents,
+    Folders,
+    Proxy,
+    Phone,
     Firefox,
     About,
 }
@@ -1234,6 +1244,8 @@ struct App {
     browser: files_ui::Browser,
     /// 0.7.0
     more: more::Settings,
+    more_ui: more_ui::State,
+    feeds: feeds::Feeds,
     settings_open: bool,
     settings_tab: SettingsTab,
     api_rx: Receiver<Incoming>,
@@ -1511,6 +1523,27 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
         respond(&mut stream, 200, &theme::ping_json(), &origin, "application/json");
         return;
     }
+    // 0.7.0: is the app there? (native.rs)
+    if method == "GET" && path == "/version" {
+        respond(&mut stream, 200, &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }).to_string(), &origin, "application/json");
+        return;
+    }
+    // 0.7.0: the option "start the app" of the extension.
+    if method == "POST" && path == "/native" {
+        let on = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get("on").and_then(|v| v.as_bool()));
+        let (status, answer) = match (&origin, on) {
+            (Some(origin), Some(on)) => match native::set(origin, on) {
+                Ok(()) => (200, serde_json::json!({ "ok": true })),
+                Err(error) => {
+                    pimlog::error(format!("Start from the browser: {error}"));
+                    (500, serde_json::json!({ "ok": false, "error": error }))
+                }
+            },
+            _ => (400, serde_json::json!({ "ok": false })),
+        };
+        respond(&mut stream, status, &answer.to_string(), &origin, "application/json");
+        return;
+    }
     if method == "POST" && path == "/add" {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
             pimlog::warn("API /add: invalid JSON (400)");
@@ -1599,7 +1632,10 @@ impl App {
             .or_else(platform::default_download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         torrents::set_settings(config.torrents.unwrap_or_default());
-        let more = config.more.unwrap_or_default();
+        let mut more = config.more.unwrap_or_default();
+        if api {
+            more.proxy.password = proxy::load_password();
+        }
         proxy::set(&more.proxy);
         let (api_tx, api_rx) = mpsc::channel();
         if api {
@@ -1625,6 +1661,8 @@ impl App {
             tab: Tab::Downloads,
             torrent_ui: Default::default(),
             more,
+            more_ui: Default::default(),
+            feeds: Default::default(),
             browser: files_ui::Browser::new(config.own_file_browser.unwrap_or(cfg!(target_os = "linux"))),
             settings_open: false,
             settings_tab: SettingsTab::General,
@@ -1885,6 +1923,10 @@ fn main() -> eframe::Result {
     // (no API, no network, no config writes); `--options=<tab>` and `--theme=<preset>` are preview-only too.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    // 0.7.0: a browser wants to start the app.
+    if native::from_browser(&args) {
+        std::process::exit(native::run());
+    }
     #[cfg(target_os = "macos")]
     platform::prepare_mac();
     // 0.2.3: own data folder + one-time copy from %APPDATA%\RustDownloadManager (not for the
@@ -2021,6 +2063,8 @@ fn main() -> eframe::Result {
     if !demo {
         app.apply_limits();
         app.load_queue();
+        app.load_feeds();
+        native::refresh();
     }
     app.close_selftest = demo && args.iter().any(|a| a == "--close-selftest");
     if demo {
@@ -2035,6 +2079,9 @@ fn main() -> eframe::Result {
                 "streams" => SettingsTab::Streams,
                 "torrents" => SettingsTab::Torrents,
                 "firefox" => SettingsTab::Firefox,
+                "folders" => SettingsTab::Folders,
+                "proxy" => SettingsTab::Proxy,
+                "phone" => SettingsTab::Phone,
                 "about" => SettingsTab::About,
                 _ => SettingsTab::General,
             };
@@ -2080,6 +2127,7 @@ fn main() -> eframe::Result {
         }
         // Preview (0.6.0): `--torrents` shows that list, `--demo-torrent=add|window`, `--demo-files`.
         app.demo_torrents(&args);
+        app.demo_more(&args);
         app.progress.quiet = !args.iter().any(|a| a == "--demo-progress");
         if args.iter().any(|a| a == "--after-queue=sleep") {
             app.set_after_queue(power::After::Sleep);
@@ -2167,6 +2215,7 @@ fn main() -> eframe::Result {
     );
     tray::shutdown();
     torrents::shutdown();
+    remote::wait_for_router();
     match &result {
         Ok(()) => pimlog::info("Pro Internet Manager closed."),
         Err(error) => pimlog::error(format!("Window could not be created / closed with an error: {error}")),

@@ -170,6 +170,9 @@ fn fingerprint(jobs: &[Job]) -> u64 {
 impl App {
     pub(crate) fn load_queue(&mut self) {
         self.jobs = load_from(&paths::data_file(FILE));
+        for job in &mut self.jobs {
+            job.in_order = self.more.in_order && play::kind(&job.name).is_some();
+        }
         self.queue_saved = fingerprint(&self.jobs);
         if !self.jobs.is_empty() {
             let open = self.jobs.iter().filter(|j| j.status() == Status::Paused).count();

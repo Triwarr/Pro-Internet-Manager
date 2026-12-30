@@ -209,7 +209,7 @@ internal static class Engine
     public const string IconName = "ProInternetManager.ico";
     public const string UninstallExe = "Uninstall.exe";
     public const string ListFile = "uninstall.dat";
-    public const string Version = "0.6.0";
+    public const string Version = "0.7.0";
     public const string Publisher = "Triwar Design";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -650,6 +650,17 @@ internal static class Engine
                 if (cur != null && cur.IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0) { run.DeleteValue(RunValue, false); log("Start with Windows removed"); }
             }
             // Magnet links and .torrent files, if the app was made the default for them (default_app.rs).
+            // 0.7.0: "start the app from the browser".
+            foreach (string b in new[] { @"Mozilla", @"Google\Chrome", @"Chromium", @"Microsoft\Edge", @"BraveSoftware\Brave-Browser" })
+            {
+                string hosts = @"Software\" + b + @"\NativeMessagingHosts";
+                string file = null;
+                using (RegistryKey n = Registry.CurrentUser.OpenSubKey(hosts + @"\io.github.triwarr.pro_internet_manager")) if (n != null) file = n.GetValue(null) as string;
+                if (file == null) continue;
+                bool mine = true;
+                try { mine = !File.Exists(file) || File.ReadAllText(file).Replace(@"\\", @"\").IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0; } catch { }
+                if (mine) Registry.CurrentUser.DeleteSubKeyTree(hosts + @"\io.github.triwarr.pro_internet_manager", false);
+            }
             using (RegistryKey c = Registry.CurrentUser.OpenSubKey(@"Software\Classes\ProInternetManager.magnet\shell\open\command"))
             {
                 string cmd = c == null ? null : c.GetValue(null) as string;

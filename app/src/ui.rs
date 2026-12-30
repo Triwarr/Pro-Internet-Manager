@@ -47,6 +47,9 @@ impl App {
                             (SettingsTab::Scheduler, "Scheduler", Icon::Clock),
                             (SettingsTab::Streams, "Streams", Icon::Wave),
                             (SettingsTab::Torrents, "Torrents", Icon::Magnet),
+                            (SettingsTab::Folders, "Folders", Icon::Folder),
+                            (SettingsTab::Proxy, "Proxy", Icon::Shield),
+                            (SettingsTab::Phone, "Phone", Icon::Link),
                             (SettingsTab::Firefox, "Browser bridge", Icon::Plug),
                             (SettingsTab::About, "About", Icon::Info),
                         ] {
@@ -63,6 +66,9 @@ impl App {
                         card().show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.set_min_height(300.0);
+                            // In a small window the options scroll; the button Close stays in sight.
+                            let height = (ctx.content_rect().height() - 150.0).max(260.0);
+                            egui::ScrollArea::vertical().id_salt("pim_options").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                             match self.settings_tab {
                                 SettingsTab::General => {
                                     section_header(ui, "General", "Where files go and how the queue starts.");
@@ -108,6 +114,8 @@ impl App {
                                     if check_box(ui, &mut self.complete_window, "Show \"Download complete\" in the progress window").changed() {
                                         self.save_config();
                                     }
+                                    ui.add_space(8.0);
+                                    self.clipboard_option(ui);
                                     ui.add_space(8.0);
                                     let mut autostart = crate::autostart::cached();
                                     if check_box(ui, &mut autostart, if cfg!(windows) { "Start with Windows" } else { "Start on login" }).changed() {
@@ -166,6 +174,7 @@ impl App {
                                     );
                                     ui.add_space(12.0);
                                     self.limit_options(ui);
+                                    self.play_options(ui);
                                 }
                                 SettingsTab::Scheduler => {
                                     section_header(ui, "Scheduler", "A daily time window for the queue.");
@@ -292,6 +301,9 @@ impl App {
                                     ui.label(RichText::new("Streams are remuxed with ffmpeg -c copy. DRM (Widevine, PlayReady, FairPlay) is not supported.").color(DIM()));
                                 }
                                 SettingsTab::Torrents => self.torrent_options(ui),
+                                SettingsTab::Folders => self.folder_options(ui),
+                                SettingsTab::Proxy => self.proxy_options(ui),
+                                SettingsTab::Phone => self.phone_options(ui),
                                 SettingsTab::Firefox => {
                                     section_header(ui, "Browser bridge", "Send downloads from Firefox or a Chromium browser (Chrome, Edge, Brave).");
                                     ui.horizontal(|ui| {
@@ -360,6 +372,7 @@ impl App {
                                     ui.label(RichText::new("Clean-room implementation. No Internet Download Manager code or assets are used.").color(DIM()));
                                 }
                             }
+                            });
                         });
                     });
                 });
@@ -508,6 +521,15 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
+                    let mut slow = self.more.slow.on;
+                    if ui.checkbox(&mut slow, format!("Slow mode ({} KB/s)", self.more.slow.limit)).clicked() {
+                        self.set_slow(slow);
+                        ui.close();
+                    }
+                    if ui.button("RSS feeds\u{2026}").clicked() {
+                        self.feeds.open = true;
+                        ui.close();
+                    }
                     ui.menu_button("When the queue finishes", |ui| {
                         if self.after_queue_choices(ui) {
                             ui.close();
@@ -684,6 +706,13 @@ impl App {
                             text.push_str(&format!(" \u{00b7} {merging} merging"));
                         }
                         ui.label(RichText::new(text).size(12.0).family(semibold()).color(ACCENT())).on_hover_text("Total speed");
+                    }
+                    if self.more.slow.on {
+                        ui.add_space(14.0);
+                        let text = RichText::new(format!("Slow mode: {} KB/s  \u{00d7}", self.more.slow.limit)).size(12.0).family(semibold()).color(WARN());
+                        if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Click to turn this off").clicked() {
+                            self.set_slow(false);
+                        }
                     }
                     if self.after_queue() != crate::power::After::Nothing {
                         ui.add_space(14.0);
@@ -1143,6 +1172,7 @@ impl App {
                 self.status = format!("Retrying {}\u{2026}", job.name);
             }
             ("pause", Some(job)) => job.pause(),
+            ("play", Some(job)) => self.play(&job),
             ("open", Some(job)) if job.torrent.as_ref().is_some_and(|t| !t.single) => crate::platform::open_path(&job.dest.join(&job.name)),
             ("open", Some(job)) => crate::platform::open_path(&job.dest),
             (action, Some(job)) if self.torrent_action(&job, action) => {}
@@ -1192,6 +1222,7 @@ fn row_menu(ui: &mut egui::Ui, job: &Job, many: bool, actions: &mut Vec<(u64, &'
     item(ui, matches!(status, Status::Paused | Status::Queued), "Resume", "start");
     item(ui, status == Status::Downloading, "Pause", "pause");
     item(ui, status == Status::Error, "Retry", "retry");
+    item(ui, crate::play::possible(job), "Play while downloading", "play");
     item(ui, job.can_refresh(), "Refresh download address\u{2026}", "refresh");
     item(ui, true, "SHA-256 checksum\u{2026}", "verify");
     item(ui, true, "Show the download window", "details");
@@ -1374,14 +1405,17 @@ impl eframe::App for App {
         self.power_window(&ctx);
         self.import_window(&ctx);
         self.torrent_windows(&ctx);
+        self.feeds_window(&ctx);
         self.file_browser(&ctx);
         self.dropped_files(&ctx);
         // 0.3.0: standalone progress window per active download.
         self.progress_windows(&ctx);
+        self.offer_window(&ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
     }
 
     fn on_exit(&mut self) {
+        self.stop_phone();
         self.save_queue();
     }
 }

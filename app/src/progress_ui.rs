@@ -101,7 +101,7 @@ impl App {
     pub(crate) fn progress_wake(&mut self, ctx: &egui::Context) {
         let starting = self.progress_window
             && self.jobs.iter().any(|j| j.status() == Status::Downloading && self.progress.last.get(&j.id) != Some(&Status::Downloading));
-        if !starting && self.progress.open.is_empty() {
+        if !starting && self.progress.open.is_empty() && !self.offer_waits() {
             return;
         }
         if self.progress.wake_sent.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
@@ -507,7 +507,8 @@ fn paint_connections(ui: &egui::Ui, rect: Rect, segments: &[Segment], total: u64
             p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 1.5), vec2(r.width(), r.height() * 0.3)), 1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34));
         }
     }
-    for seg in segments.iter().skip(1) {
+    // Many small parts (from front to back): lines would hide everything.
+    for seg in segments.iter().skip(1).filter(|_| segments.len() <= 32) {
         let x = x_of(seg.start);
         p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.2, ERR()));
     }
@@ -515,6 +516,9 @@ fn paint_connections(ui: &egui::Ui, rect: Rect, segments: &[Segment], total: u64
 }
 
 fn connections_table(ui: &mut egui::Ui, segments: &[Segment], status: Status) {
+    // Of many small parts only the ones that are busy.
+    let many = segments.len() > 32;
+    let shown: Vec<(usize, &Segment)> = segments.iter().enumerate().filter(|(_, s)| !many || (s.state.load(Ordering::Relaxed) != SEG_FINISHED && s.done.load(Ordering::Relaxed) > 0)).take(16).collect();
     card().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let widths = [44.0, 130.0];
@@ -523,9 +527,9 @@ fn connections_table(ui: &mut egui::Ui, segments: &[Segment], status: Status) {
             ui.painter().text(pos2(head.left() + x, head.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::new(11.5, semibold()), DIM());
         }
         ui.separator();
-        let rows_h = segments.len().min(8) as f32 * (20.0 + ui.spacing().item_spacing.y) + 4.0;
-        egui::ScrollArea::vertical().max_height(rows_h).min_scrolled_height(rows_h).auto_shrink([false, true]).show(ui, |ui| {
-            for (index, seg) in segments.iter().enumerate() {
+        let rows_h = (if many { 8 } else { segments.len().min(8) }) as f32 * (20.0 + ui.spacing().item_spacing.y) + 4.0;
+        egui::ScrollArea::vertical().max_height(rows_h).min_scrolled_height(rows_h).auto_shrink([false, !many]).show(ui, |ui| {
+            for (row_index, (index, seg)) in shown.iter().enumerate() {
                 let have = seg.done.load(Ordering::Relaxed);
                 let state = seg.state.load(Ordering::Relaxed);
                 let (info, color) = match state {
@@ -538,7 +542,7 @@ fn connections_table(ui: &mut egui::Ui, segments: &[Segment], status: Status) {
                     _ => ("Send GET\u{2026}", DIM()),
                 };
                 let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                if index % 2 == 1 {
+                if row_index % 2 == 1 {
                     ui.painter().rect_filled(row, 4.0, STRIPE());
                 }
                 let p = ui.painter();

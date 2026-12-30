@@ -23,7 +23,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 static ICON_ADDED: AtomicBool = AtomicBool::new(false);
@@ -34,6 +34,7 @@ static CTX: OnceLock<egui::Context> = OnceLock::new();
 static LOCK: OnceLock<File> = OnceLock::new();
 
 thread_local! {
+    static SLOW: RefCell<Option<CheckMenuItem>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<(TrayIcon, Retained<ReopenHandler>)>> = const { RefCell::new(None) };
 }
 
@@ -290,8 +291,10 @@ pub fn start(ctx: egui::Context, _main_window: isize) {
     let build = || -> Result<TrayIcon, String> {
         let menu = Menu::new();
         let open = MenuItem::with_id("open", "Open Pro Internet Manager", true, None);
+        let slow = CheckMenuItem::with_id("slow", "Slow mode", true, crate::more::SLOW_NOW.load(Ordering::SeqCst), None);
+        SLOW.with(|slot| *slot.borrow_mut() = Some(slow.clone()));
         let exit = MenuItem::with_id("exit", "Exit", true, None);
-        menu.append_items(&[&open, &PredefinedMenuItem::separator(), &exit]).map_err(|e| e.to_string())?;
+        menu.append_items(&[&open, &slow, &PredefinedMenuItem::separator(), &exit]).map_err(|e| e.to_string())?;
         let size = crate::theme::ICON_SIZE as u32;
         let icon = Icon::from_rgba(crate::theme::ICON_RGBA.to_vec(), size, size).map_err(|e| e.to_string())?;
         TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Pro Internet Manager").with_icon(icon).build().map_err(|e| e.to_string())
@@ -300,6 +303,12 @@ pub fn start(ctx: egui::Context, _main_window: isize) {
         "open" => {
             crate::pimlog::info("Menu bar: Open Pro Internet Manager");
             show_main();
+        }
+        "slow" => {
+            crate::more::SLOW_CLICKED.store(true, Ordering::SeqCst);
+            if let Some(ctx) = CTX.get() {
+                ctx.request_repaint();
+            }
         }
         "exit" => {
             crate::pimlog::info("Menu bar: Exit requested");
@@ -318,6 +327,15 @@ pub fn start(ctx: egui::Context, _main_window: isize) {
         }
         Err(error) => crate::pimlog::warn(format!("Menu bar icon unavailable ({error}): closing the window will exit the app.")),
     }
+}
+
+/// The menu shows something else now (slow mode). Called on the main thread.
+pub fn refresh() {
+    SLOW.with(|slot| {
+        if let Some(item) = slot.borrow().as_ref() {
+            item.set_checked(crate::more::SLOW_NOW.load(Ordering::SeqCst));
+        }
+    });
 }
 
 /// Remove the menu bar icon.

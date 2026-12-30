@@ -4684,6 +4684,7 @@ dependencies = [
  "librqbit",
  "librqbit-tracker-comms",
  "miniz_oxide 0.8.9",
+ "network-interface",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "qrcodegen",

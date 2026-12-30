@@ -50,6 +50,7 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
         }
+        self.more_step(ctx);
         if crate::tray::take_exit_request() {
             self.request_exit(ctx);
         }

@@ -2,7 +2,7 @@
 
 <h1 align="center">Pro Internet Manager user guide</h1>
 
-<p align="center">For version 0.8.0 on Windows, Linux and Mac.</p>
+<p align="center">For version 0.8.1 on Windows, Linux and Mac.</p>
 
 **New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
 globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
@@ -155,7 +155,7 @@ Right-click a link or magnet link and choose **Download with Pro Internet Manage
 
 The list is saved. After a restart, unfinished downloads come back as **Paused**. Your logins (cookies) are not saved, so a site that needs one may ask for a new link: see the next part.
 
-Streams (HLS, DASH) continue where they stopped too. Only a live stream starts again: the past isn't on the server any more.
+Streams (HLS, DASH) continue where they stopped too, also with a new link. Only a live stream starts again: the past isn't on the server any more.
 
 ## When a link has expired
 
@@ -247,7 +247,7 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 - **Open log** in the download window shows the full reason. Logins are never written to it.
 - **"Extension not connected":** start the app first, then wait 30 seconds. **Options > Browser extension > Test connection** shows what is missing.
 - **"No connection key" in the browser:** start the app (0.8.0 or newer) once, then try again. With Flatpak or Snap, paste the key: see [Browser extension](#browser-extension).
-- **"Your settings could not be saved"** at the bottom of the window: the disk is full, or the settings folder can't be written. The message goes away when it works again.
+- **"Your settings could not be saved"** or **"The list of downloads could not be saved"** at the bottom of the window: the disk is full, or the settings folder can't be written. The app keeps trying, and the message goes away when it works again.
 - **The download starts again from 0:** the file on the server changed, or the server cannot continue downloads. The app never mixes an old and a new file.
 - **"No connection, check Options > Proxy":** the proxy is off, or its address or login is wrong.
 - **YouTube errors:** **Options > Streams > Update yt-dlp now** often helps.

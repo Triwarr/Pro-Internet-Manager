@@ -302,7 +302,9 @@ impl App {
                 self.save_config();
             }
             Purpose::TorrentFolder => self.torrent_ui.set_folder(path),
-            Purpose::Torrent => self.add_torrent(torrents::Source::File(path)),
+            Purpose::Torrent => {
+                self.add_torrent(torrents::Source::File(path));
+            }
             Purpose::LinkList => self.browser.picked_list = Some(path),
             Purpose::SaveTorrent(id) => {
                 let Some(job) = self.jobs.iter().find(|j| j.id == id) else { return };

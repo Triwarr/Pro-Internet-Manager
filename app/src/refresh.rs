@@ -44,7 +44,7 @@ impl Default for Results {
 }
 
 /// The same website: scheme, host and port. A cookie of a secure page must not go out over http.
-fn same_origin(a: &str, b: &str) -> bool {
+pub(crate) fn same_origin(a: &str, b: &str) -> bool {
     let origin = |url: &str| reqwest::Url::parse(url).ok().filter(|u| u.host_str().is_some()).map(|u| u.origin());
     origin(a).is_some_and(|a| origin(b) == Some(a))
 }
@@ -115,8 +115,14 @@ impl App {
     }
 
     fn check_link(&mut self, request: Incoming, pasted: bool, ctx: &egui::Context) {
-        let Some(refresh) = &mut self.refresh else { return };
-        let Some(job) = self.jobs.iter().find(|j| j.id == refresh.id).cloned() else { return };
+        let found = self.refresh.as_mut().and_then(|r| self.jobs.iter().find(|j| j.id == r.id).cloned().map(|j| (r, j)));
+        let Some((refresh, job)) = found else {
+            // The download was just removed: then this is a normal one.
+            if !pasted {
+                self.accept(request);
+            }
+            return;
+        };
         refresh.checking += 1;
         refresh.note = None;
         let (tx, ctx, id) = (self.refresh_results.tx.clone(), ctx.clone(), refresh.id);
@@ -133,6 +139,13 @@ impl App {
             refresh.checking = refresh.checking.saturating_sub(1);
         }
         match done.outcome {
+            // 0.8.1: the browser gave up waiting and downloads the file itself; not here as well.
+            Link::Same if waiting && done.request.reply.as_ref().is_some_and(|r| !r.take()) => {
+                pimlog::warn("Refresh address: the browser did not wait for the check, so it keeps its own download");
+                if let Some(refresh) = &mut self.refresh {
+                    refresh.note = Some((true, "The check took too long, so your browser downloads the file itself. To continue here, cancel it there and start it again, or paste the link below.".into()));
+                }
+            }
             Link::Same if waiting => {
                 self.end_refresh();
                 let Some(job) = self.jobs.iter_mut().find(|j| j.id == done.id) else { return };

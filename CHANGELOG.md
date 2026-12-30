@@ -2,6 +2,18 @@
 
 What changed in every version of Pro Internet Manager. The app shows this too: **Help > Changelog**.
 
+## 0.8.1 — 2026-12-30
+
+**Right names, and streams that survive a new link** (Windows, Linux and Mac)
+
+- Fixed: a normal download could get "(2)" in its name while no other file had that name.
+- Fixed: a download that had not started yet went to the wrong folder after a restart, when sorting into folders was on.
+- A stream also continues with a new link (Refresh download address). The app compares the size and the end of every piece first, so two videos are never mixed.
+- Logins for a stream only go to exactly the same website, not to other names of that site. If a stream needs a login on a second server, it can now be refused.
+- When too many torrents are waiting, the browser now hears that a torrent was not added.
+- Fixed: with "Refresh download address" and a slow website, both the browser and the app could download the file.
+- When a list (downloads, feeds or waiting torrents) cannot be saved, the app says so and tries again every five seconds.
+
 ## 0.8.0 — 2026-12-30
 
 **A private line to your browser, streams that continue, and real names** (Windows, Linux and Mac)

@@ -7,23 +7,12 @@ use super::*;
 use crate::{Status, find_ffmpeg, start};
 
 #[test]
-fn cookies_only_for_the_website() {
-    let from = "https://video.example.org/a/index.m3u8";
-    for good in ["https://video.example.org/x.ts", "https://cdn.example.org/x.ts", "https://example.org/x.ts"] {
-        assert!(same_site(from, good), "{good}");
-    }
-    for bad in ["http://video.example.org/x.ts", "https://example.com/x.ts", "https://evilexample.org/x.ts", "https://example.org.evil.test/", "nonsense"] {
-        assert!(!same_site(from, bad), "{bad}");
-    }
-    assert!(!same_site("https://a.co.uk/", "https://b.co.uk/") && same_site("https://a.co.uk/", "https://www.a.co.uk/"));
-    assert!(!same_site("http://10.0.0.1/", "http://11.0.0.1/") && !same_site("http://localhost/", "http://a.localhost.test/"));
-}
-
-#[test]
 fn playlists() {
     let base = reqwest::Url::parse("https://a.test/v/index.m3u8?t=1").unwrap();
     let text = "#EXTM3U\r\n#EXT-X-KEY:METHOD=AES-128,URI=\"/key?id=1\",IV=0x1\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\nseg 1.ts?x=1\n#EXTINF:4,\nhttp://b.test:81/s2.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"data:text/plain;base64,AAAA\"\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST";
-    let new = hls(text, &base);
+    let mut places = Vec::new();
+    let new = hls(text, &base, &mut places);
+    assert_eq!(places.iter().map(|(u, p)| format!("{p} {u}")).collect::<Vec<_>>(), ["t0 https://a.test/key?id=1", "t1 https://a.test/v/init.mp4", "s0 https://a.test/v/seg%201.ts?x=1", "s1 http://b.test:81/s2.ts"]);
     assert_eq!(new.lines().collect::<Vec<_>>(), [
         "#EXTM3U", "#EXT-X-KEY:METHOD=AES-128,URI=\"http://pim.invalid/https/a.test/key?id=1\",IV=0x1", "#EXT-X-MAP:URI=\"http://pim.invalid/https/a.test/v/init.mp4\"",
         "#EXTINF:4,", "http://pim.invalid/https/a.test/v/seg%201.ts?x=1", "#EXTINF:4,", "http://pim.invalid/http/b.test:81/s2.ts",
@@ -31,13 +20,26 @@ fn playlists() {
     assert_eq!(outside("http://pim.invalid/http/b.test:81/s2.ts").unwrap(), "http://b.test:81/s2.ts");
     assert!(outside("http://pim.invalid/file/etc/passwd").is_none() && outside("https://b.test/").is_none() && inside("file:///x").is_none());
 
+    let mut bases = Bases::default();
     let mpd = r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:x="http://www.w3.org/1999/xlink"><BaseURL>https://cdn.test/a&amp;b/</BaseURL><Period><SegmentTemplate media="/s/$Number$.m4s?a=1&amp;b=2" initialization="init-$RepresentationID$.mp4"/><BaseURL>rel/</BaseURL></Period></MPD>"#;
-    let new = dash(mpd, &base).unwrap();
+    let new = dash(mpd, &base, &mut bases).unwrap();
     assert!(new.contains("<BaseURL>http://pim.invalid/https/cdn.test/a&amp;b/</BaseURL>") && new.contains("media=\"http://pim.invalid/https/a.test/s/$Number$.m4s?a=1&amp;b=2\""), "{new}");
     assert!(new.contains("initialization=\"init-$RepresentationID$.mp4\"") && new.contains("<BaseURL>rel/</BaseURL>") && new.contains("http://www.w3.org/1999/xlink"));
-    let new = dash("<MPD a='b'><Period/></MPD>", &base).unwrap();
+    assert_eq!(bases.list, ["https://cdn.test/a&b/", "https://a.test/s/"]);
+    assert_eq!(bases.place("https://a.test/s/7.m4s?a=1&b=2").unwrap(), "b1/7.m4s");
+    assert_eq!(bases.place("https://cdn.test/a&b/rel/init-0.mp4").unwrap(), "b0/rel/init-0.mp4");
+    assert!(bases.place("https://other.test/x").is_none());
+    // Here the part after the ? is the piece itself.
+    let mut bases = Bases::default();
+    dash("<MPD><BaseURL>https://a.test/</BaseURL><SegmentTemplate media='v?n=$Number$'/></MPD>", &base, &mut bases).unwrap();
+    assert_ne!(bases.place("https://a.test/v?n=1"), bases.place("https://a.test/v?n=2"));
+    let mut bases = Bases::default();
+    dash("<MPD><R><BaseURL>https://a.test/v?itag=1</BaseURL></R><R><BaseURL>https://a.test/v?itag=2</BaseURL></R></MPD>", &base, &mut bases).unwrap();
+    assert!(bases.place("https://a.test/v?itag=1") != bases.place("https://a.test/v?itag=2") && bases.place("https://a.test/v?itag=3").is_none_or(|p| p.starts_with("b0/")));
+
+    let new = dash("<MPD a='b'><Period/></MPD>", &base, &mut Bases::default()).unwrap();
     assert_eq!(new, "<MPD a='b'><BaseURL>http://pim.invalid/https/a.test/v/</BaseURL><Period/></MPD>");
-    assert!(dash("<MPD><BaseURL>x/</BaseURL></MPD>", &base).unwrap().contains(">http://pim.invalid/https/a.test/v/x/<") && dash("<MPD><b", &base).is_none());
+    assert!(dash("<MPD><BaseURL>x/</BaseURL></MPD>", &base, &mut Bases::default()).unwrap().contains(">http://pim.invalid/https/a.test/v/x/<") && dash("<MPD><b", &base, &mut Bases::default()).is_none());
 }
 
 #[derive(Default)]
@@ -69,6 +71,11 @@ fn serve(root: &Path) -> (String, Arc<Mutex<Site>>) {
                 let path = first.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap().to_string();
                 let (file, delay, cut) = {
                     let mut s = site.lock().unwrap();
+                    // `/token-1/a.ts` is `/a.ts`; `/other-1/...` is another video.
+                    let path = match path[1..].split_once('/') {
+                        Some((first, rest)) if first.starts_with("token-") => format!("/{rest}"),
+                        _ => path,
+                    };
                     s.log.push(format!("{path} {}", get("range").unwrap_or_default()));
                     if path == s.missing {
                         return write!(stream, "HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -87,6 +94,9 @@ fn serve(root: &Path) -> (String, Arc<Mutex<Site>>) {
                 let len = body.len();
                 let range = get("range").and_then(|r| r.strip_prefix("bytes=")?.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap_or(len - 1).min(len - 1))));
                 let (a, b) = range.unwrap_or((0, len - 1));
+                if a > b {
+                    return write!(stream, "HTTP/1.1 416 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
                 if range.is_some() {
                     write!(stream, "HTTP/1.1 206 P\r\nContent-Range: bytes {a}-{b}/{len}\r\n")?;
                 } else {
@@ -177,7 +187,33 @@ fn streams_with_ffmpeg() {
     assert_eq!(content(&ffmpeg, dl.join("one.mp4").to_str().unwrap()), expected);
     assert!(!one.work_dir().exists());
 
-    // DASH, also with a redirect. (No pause.) The ffmpeg of Homebrew cannot read DASH; ours can.
+    // 0.8.1: the link expires during a pause. The new one has other addresses for every piece, but
+    // the pieces on the disk are still used; only their last bytes are compared.
+    let other = src.join("other");
+    let whole = || site.lock().unwrap().log.iter().filter(|l| (l.contains(".ts") || l.contains(".m4s")) && (l.ends_with(' ') || l.contains("bytes=0-"))).count();
+    let new_link = |from: &str, to: &str, name: &str, enough: usize| {
+        set(&|s| { s.delay = Duration::from_millis(12); s.log.clear() });
+        let mut six = job(from, name);
+        start(&six);
+        wait("some pieces of a link that expires", 60, || whole() >= enough);
+        six.pause();
+        wait("ffmpeg has stopped again", 10, || six.run.try_lock().is_ok());
+        set(&|s| { s.delay = Duration::ZERO; s.log.clear() });
+        six.url = format!("{site_url}{to}");
+        start(&six);
+        wait("the rest with the new link", 60, || matches!(six.status(), Status::Done | Status::Error));
+        assert_eq!(six.error().unwrap_or_default(), "");
+        whole()
+    };
+    let count = new_link("/token-1/index.m3u8?t=1", "/token-2/index.m3u8?t=2", "six.mp4", 7);
+    assert!(count <= 12 - 5, "{count} pieces came again: {:?}", site.lock().unwrap().log);
+    assert_eq!(content(&ffmpeg, dl.join("six.mp4").to_str().unwrap()), expected);
+    // The new link is another video of the same length: nothing of the first one may be in it.
+    run(&ffmpeg, &other, "-f lavfi -i testsrc=size=640x360:rate=25:duration=24 -f lavfi -i sine=duration=24 -c:v libx264 -preset ultrafast -b:v 1500k -g 25 -c:a aac -f hls -hls_time 2 -hls_playlist_type vod index.m3u8");
+    new_link("/token-1/index.m3u8", "/other/index.m3u8", "seven.mp4", 5);
+    assert_eq!(content(&ffmpeg, dl.join("seven.mp4").to_str().unwrap()), content(&ffmpeg, other.join("index.m3u8").to_str().unwrap()));
+
+    // DASH, also with a redirect. The ffmpeg of Homebrew cannot read DASH; ours can.
     let known = String::from_utf8_lossy(&Command::new(&ffmpeg).args(["-v", "error", "-demuxers"]).output().unwrap().stdout).contains(" dash ");
     if known {
         let expected = content(&ffmpeg, src.join("dash.mpd").to_str().unwrap());
@@ -186,6 +222,10 @@ fn streams_with_ffmpeg() {
         wait("dash", 60, || matches!(two.status(), Status::Done | Status::Error));
         assert_eq!(two.error().unwrap_or_default(), "");
         assert!(expected.lines().count() > 290 && content(&ffmpeg, dl.join("two.mp4").to_str().unwrap()) == expected);
+        let pieces = fs::read_dir(&src).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("chunk")).count();
+        let count = new_link("/token-1/dash.mpd", "/token-2/dash.mpd?t=2", "eight.mp4", 5);
+        assert!(count <= pieces - 2, "{count} of {pieces} came again: {:?}", site.lock().unwrap().log);
+        assert_eq!(content(&ffmpeg, dl.join("eight.mp4").to_str().unwrap()), expected);
     } else {
         println!("this ffmpeg has no DASH");
     }

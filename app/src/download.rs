@@ -545,20 +545,30 @@ pub(crate) fn settle_name(job: &Job, name: Option<String>, sort: bool) {
     let Some(name) = name else { return };
     let (old_folder, old) = job.place();
     let folder = job.sorter.as_ref().filter(|_| sort).map(|sorter| sorter(&name)).filter(|f| fs::create_dir_all(f).is_ok()).unwrap_or_else(|| old_folder.clone());
+    // 0.8.1: first let go of the empty file that kept the first name free. Otherwise the same name
+    // (also with other capitals, on Windows and Mac) counts as taken, and gets a "(2)".
+    let first = old_folder.join(&old);
+    let ours = fs::symlink_metadata(&first).is_ok_and(|m| m.is_file() && m.len() == 0);
+    if ours {
+        let _ = fs::remove_file(&first);
+    }
     let reserved = match reserve(&folder, &name) {
         Ok(name) => name,
-        Err(error) => return pimlog::warn(format!("'{old}' keeps its name: {error}")),
+        Err(error) => {
+            if ours {
+                let _ = OpenOptions::new().write(true).create_new(true).open(&first);
+            }
+            return pimlog::warn(format!("'{old}' keeps its name: {error}"));
+        }
     };
+    if (&folder, &reserved) == (&old_folder, &old) {
+        return;
+    }
     if folder != old_folder {
         remove_work_dir(job);
     }
     pimlog::info(format!("'{old}' is called '{reserved}' in {}", folder.display()));
     *job.moved.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder, reserved));
-    // The empty file that kept the first name free.
-    let path = old_folder.join(old);
-    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0) {
-        let _ = fs::remove_file(path);
-    }
 }
 
 fn run(job: &Job, client: &Client, dir: &Path, probe: Probe, single: bool) -> Result<Run, String> {

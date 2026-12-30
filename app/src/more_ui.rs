@@ -155,7 +155,9 @@ impl App {
                 } else if torrents::Source::of(&link, Vec::new()).is_some() {
                     // With the window here when the user has not read the notice about torrents yet.
                     if torrents::settings().notice_read {
-                        self.add_torrent_quietly(&link);
+                        if !self.add_torrent_quietly(&link) {
+                            self.status = "The torrent from the phone was not added: too many are waiting.".into();
+                        }
                     } else {
                         self.add_url(link, Vec::new(), None);
                     }

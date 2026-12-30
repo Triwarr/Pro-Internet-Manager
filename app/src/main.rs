@@ -158,6 +158,8 @@ struct Job {
     moved: Arc<Mutex<Option<(PathBuf, String)>>>,
     /// The folder for a name (Options > Folders).
     sorter: Option<Arc<dyn Fn(&str) -> PathBuf + Send + Sync>>,
+    /// 0.8.1: the download folder when it was added; the sorted folders are in there.
+    base: Option<PathBuf>,
 }
 
 /// Folder with the pieces of a stream, in the folder of the download.
@@ -231,6 +233,7 @@ impl Job {
             guessed: Default::default(),
             moved: Default::default(),
             sorter: None,
+            base: None,
         }
     }
 
@@ -275,6 +278,16 @@ impl Job {
     /// Folder for the parts of this download only.
     pub(crate) fn work_dir(&self) -> PathBuf {
         self.place().0.join(".pim").join(&self.uuid)
+    }
+
+    /// Gives a download without its real name the rules for the folder, also after a restart.
+    pub(crate) fn sort_by(&mut self, rules: &more::Settings, normal: &Path) {
+        // The list of 0.8.0 does not say which download folder it was: only when it is clear.
+        let clear = || (rules.folder_for(&self.name, &self.url, normal) == self.dest).then(|| normal.to_path_buf());
+        self.sorter = self.base.clone().or_else(clear).filter(|_| self.guessed.load(Ordering::Relaxed)).map(|base| {
+            let (rules, url) = (rules.clone(), self.url.clone());
+            Arc::new(move |name: &str| rules.folder_for(name, &url, &base)) as Arc<dyn Fn(&str) -> PathBuf + Send + Sync>
+        });
     }
 
     /// Folder and name now. A running download can get its real name while `name` in the list
@@ -1304,7 +1317,7 @@ struct App {
     /// 0.8.0: why the settings could not be saved; shown until it works again.
     config_problem: std::cell::RefCell<Option<String>>,
     asks: browser_ui::Asks,
-    queue_saved: u64,
+    queue_saved: queue::Saving,
     /// Limits as shown in Options (kept while they are switched off).
     speed_limit: u64,
     host_limit: u64,
@@ -1804,7 +1817,7 @@ impl App {
             power: Default::default(),
             config_problem: Default::default(),
             asks: Default::default(),
-            queue_saved: 0,
+            queue_saved: Default::default(),
             speed_limit: config.speed_limit.unwrap_or(0),
             host_limit: config.host_limit.unwrap_or(0),
             import: None,
@@ -1911,8 +1924,7 @@ impl App {
     /// `title`: of the page with the stream, for a stream without a name of its own.
     fn add_titled(&mut self, url: String, headers: Vec<(String, String)>, quality: Option<u32>, title: Option<String>) -> bool {
         if let Some(source) = torrents::Source::of(&url, headers.clone()) {
-            self.add_torrent(source);
-            return true;
+            return self.add_torrent(source);
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             self.status = "Enter a valid http(s) or magnet link.".into();
@@ -1958,8 +1970,8 @@ impl App {
         job.in_order = self.more.in_order;
         // The server, or yt-dlp, may know a better name; then the folder can be another one too.
         job.guessed.store(!stream || ytdlp, Ordering::Relaxed);
-        let (rules, normal, url) = (self.more.clone(), self.folder.clone(), job.url.clone());
-        job.sorter = Some(Arc::new(move |name| rules.folder_for(name, &url, &normal)));
+        job.base = Some(self.folder.clone());
+        job.sort_by(&self.more, &self.folder);
         self.jobs.push(job);
         self.status = if self.auto_start { "Added to queue.".into() } else { "Added; auto-start is off.".into() };
         self.save_config();

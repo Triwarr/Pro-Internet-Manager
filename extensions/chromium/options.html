@@ -25,7 +25,7 @@
       <input id="takeover" type="checkbox">
       <span>Take over browser downloads</span>
     </label>
-    <p class="muted small">When enabled, a download started in the browser is cancelled and sent to the download manager, including the current login cookies. Leave off if you prefer the right-click menu.</p>
+    <p class="muted small">When enabled, a download started in the browser goes to the download manager, including the current login cookies. The browser stops its own download when the app has added it. Leave off if you prefer the right-click menu.</p>
   </section>
 
   <section>
@@ -33,7 +33,13 @@
       <input id="startApp" type="checkbox">
       <span>Start Pro Internet Manager when it is not running</span>
     </label>
-    <p class="muted small">When you send a download and the app is closed, it starts in the tray by itself. The browser asks for one extra permission for this. Tick it while the app is running.</p>
+    <p class="muted small">When you send a download and the app is closed, it starts in the tray by itself.</p>
+  </section>
+
+  <section>
+    <label class="label" for="key">Connection key (normally empty)</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Filled in by the app itself">
+    <p class="muted small">Only for a browser from Flatpak or Snap: copy the key in the app, <b>Options &gt; Browser extension</b>, and paste it here.</p>
   </section>
 
   <section>

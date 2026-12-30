@@ -41,6 +41,9 @@ struct Saved {
     /// Checksum that the finished file must have.
     #[serde(default)]
     sha256: String,
+    /// 0.8.0: the name comes from the address; the server may know a better one.
+    #[serde(default)]
+    guessed: bool,
     /// 0.6.0
     #[serde(default, skip_serializing_if = "Option::is_none")]
     torrent: Option<SavedTorrent>,
@@ -62,11 +65,12 @@ fn saved(job: &Job) -> Saved {
         Status::Error => "error",
         _ => "paused",
     };
+    let (folder, name) = job.place();
     Saved {
         uuid: job.uuid.clone(),
         url: job.url.clone(),
-        name: job.name.clone(),
-        folder: job.dest.clone(),
+        name,
+        folder,
         connections: job.connections,
         headers: job.headers.iter().filter(|(n, _)| KEEP_HEADERS.contains(&n.to_ascii_lowercase().as_str())).cloned().collect(),
         stream: job.stream,
@@ -78,6 +82,7 @@ fn saved(job: &Job) -> Saved {
         error: job.error().filter(|e| !e.is_empty()).map(|e| pimlog::scrub_with(&e, &pimlog::secrets_of(&job.headers))),
         refused: job.refused.load(Ordering::Relaxed),
         sha256: job.expected(),
+        guessed: job.guessed.load(Ordering::Relaxed),
         torrent: job.torrent.as_ref().map(|t| SavedTorrent {
             hash: t.hash.clone(),
             files: t.files.clone(),
@@ -104,6 +109,7 @@ fn restored(saved: Saved) -> Option<Job> {
     }
     let mut job = Job::new(saved.url, saved.folder, saved.name, saved.connections, saved.headers, saved.stream, saved.ytdlp, saved.quality);
     job.uuid = saved.uuid;
+    job.guessed.store(saved.guessed, Ordering::Relaxed);
     let share = saved.torrent.as_ref().is_some_and(|t| t.sharing);
     job.torrent = saved.torrent.map(|t| {
         let torrent = torrents::Torrent::new(t.hash, t.files, t.chosen, t.single);
@@ -119,6 +125,9 @@ fn restored(saved: Saved) -> Option<Job> {
         "error" => Status::Error,
         _ => Status::Paused,
     };
+    if status != Status::Done && job.stream && !job.ytdlp {
+        job.done.store(gateway::kept(&job.work_dir().join(PIECES)), Ordering::Relaxed);
+    }
     if status != Status::Done && !job.stream && job.torrent.is_none() {
         // What is really on disk, also after a crash.
         let (have, total) = download::on_disk(&job);
@@ -161,7 +170,7 @@ pub(crate) fn load_from(path: &Path) -> Vec<Job> {
 fn fingerprint(jobs: &[Job]) -> u64 {
     let mut hash = DefaultHasher::new();
     for job in jobs {
-        (&job.uuid, &job.url, job.status() as u8, job.total.load(Ordering::Relaxed), job.expected()).hash(&mut hash);
+        (&job.uuid, &job.url, job.place(), job.status() as u8, job.total.load(Ordering::Relaxed), job.expected()).hash(&mut hash);
         job.torrent.as_ref().map(|t| (t.is_sharing(), &t.chosen, t.uploaded.load(Ordering::Relaxed) >> 26)).hash(&mut hash);
     }
     hash.finish()
@@ -171,7 +180,7 @@ impl App {
     pub(crate) fn load_queue(&mut self) {
         self.jobs = load_from(&paths::data_file(FILE));
         for job in &mut self.jobs {
-            job.in_order = self.more.in_order && play::kind(&job.name).is_some();
+            job.in_order = self.more.in_order;
         }
         self.queue_saved = fingerprint(&self.jobs);
         if !self.jobs.is_empty() {

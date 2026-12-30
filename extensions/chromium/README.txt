@@ -19,7 +19,15 @@ Differences in Chromium:
 - Unpacked extensions show a "developer mode" notice at browser start; a permanent install
   needs the Chrome Web Store / Edge Add-ons.
 
-Start the app when it is not running (add-on 0.4.0 with app 0.7.0 or newer):
-Settings of the extension > tick the box while the app runs. The browser then asks for the
-permission nativeMessaging. The app writes a small file that tells the browser where it is;
-unticking the box removes it.
+The connection to the app (add-on 0.5.0 with app 0.8.0 or newer):
+Every request to the app and every answer is encrypted with a secret key (AES-256-GCM). The
+browser gets that key from the app with the permission nativeMessaging, which only this extension
+can use. A browser from Flatpak or Snap cannot do that: copy the key in the app (Options >
+Browser extension) and paste it in the settings of the extension.
+With "take over downloads", the browser stops its own download only after the app has said that it
+is in the list.
+
+Start the app when it is not running: a choice in the settings of the extension.
+
+Coming from version 0.4.0 or older: remove the old extension once and load this folder again. It
+has a fixed name now (id), which the key needs.

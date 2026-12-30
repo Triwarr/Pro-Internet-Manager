@@ -2,7 +2,7 @@
 
 <h1 align="center">Pro Internet Manager user guide</h1>
 
-<p align="center">For version 0.7.0 on Windows, Linux and Mac.</p>
+<p align="center">For version 0.8.0 on Windows, Linux and Mac.</p>
 
 **New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
 globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
@@ -132,7 +132,13 @@ With the extension you send downloads straight from the browser, together with y
 - **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser extension** shows where it is.
 - **Safari:** there is no extension.
 
-**Start the app by itself:** open the settings of the extension and tick **Start Pro Internet Manager when it is not running** (extension 0.4.0 or newer). Do this while the app runs; the browser asks for permission once. A download then starts the app in the tray. This doesn't work with browsers installed as Flatpak or Snap.
+**Start the app by itself:** open the settings of the extension and tick **Start Pro Internet Manager when it is not running** . A download then starts the app in the tray. This doesn't work with browsers installed as Flatpak or Snap.
+
+**A safe connection:** the extension and the app share a secret key, so another program can't add downloads or read your logins. Your browser passes the key on by itself: start the app once, then **Options > Browser extension** says **Safe connection**. Only a browser from Flatpak or Snap needs your help: click **Copy the key** there, and paste it in the settings of the extension.
+
+![The question for a download that came without the key](screenshots/add-question.png)
+
+**"Add this download?"** appears when a download comes from an older extension or from another program. Did you just start it yourself? Then choose **Add**, and update the extension to 0.5.0 or newer. Otherwise choose **Don't add**. In Chrome, Edge and Brave, remove the old extension once and load the `chromium-extension` folder again.
 
 Right-click a link or magnet link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
 
@@ -149,7 +155,7 @@ Right-click a link or magnet link and choose **Download with Pro Internet Manage
 
 The list is saved. After a restart, unfinished downloads come back as **Paused**. Your logins (cookies) are not saved, so a site that needs one may ask for a new link: see the next part.
 
-Streams (HLS, DASH) cannot continue halfway: after a pause they start again.
+Streams (HLS, DASH) continue where they stopped too. Only a live stream starts again: the past isn't on the server any more.
 
 ## When a link has expired
 
@@ -186,7 +192,7 @@ On a Mac, the first shutdown asks for permission to control System Events.
 
 **Options > Connection**:
 
-- **Limit the total download speed:** for all downloads together. YouTube downloads take a change over at their next start; streams are not limited.
+- **Limit the total download speed:** for all downloads together. YouTube downloads take a change over at their next start.
 - **Limit the connections per server:** for sites that refuse too many connections at once.
 - **Slow mode:** a second, lower limit for when you need the internet for something else. Switch it with **Slow mode** in the menu of the tray icon, or let it go on and off every day at fixed times. It also counts for uploading.
 
@@ -206,7 +212,7 @@ For a torrent the largest file decides, and you can still change the folder in t
 
 ![Options, Proxy tab](screenshots/options-proxy.png)
 
-**Options > Proxy** sends downloads, YouTube, feeds and updates through an HTTP or SOCKS5 proxy. Torrents need SOCKS5, and find fewer people that way. Streams (HLS, DASH) need HTTP. What can't use the proxy stops with an error: nothing goes around it.
+**Options > Proxy** sends downloads, streams, YouTube, feeds and updates through an HTTP or SOCKS5 proxy. Torrents need SOCKS5, and find fewer people that way. What can't use the proxy stops with an error: nothing goes around it.
 
 With SOCKS5, live videos on YouTube cannot be downloaded.
 
@@ -240,6 +246,8 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 
 - **Open log** in the download window shows the full reason. Logins are never written to it.
 - **"Extension not connected":** start the app first, then wait 30 seconds. **Options > Browser extension > Test connection** shows what is missing.
+- **"No connection key" in the browser:** start the app (0.8.0 or newer) once, then try again. With Flatpak or Snap, paste the key: see [Browser extension](#browser-extension).
+- **"Your settings could not be saved"** at the bottom of the window: the disk is full, or the settings folder can't be written. The message goes away when it works again.
 - **The download starts again from 0:** the file on the server changed, or the server cannot continue downloads. The app never mixes an old and a new file.
 - **"No connection, check Options > Proxy":** the proxy is off, or its address or login is wrong.
 - **YouTube errors:** **Options > Streams > Update yt-dlp now** often helps.

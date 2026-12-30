@@ -43,13 +43,17 @@ macro_rules! bin_dir {
 }
 
 mod autostart;
+mod browser_ui;
 mod default_app;
 mod download;
 mod extras_ui;
 mod files_ui;
+mod gateway;
 mod feeds;
+mod link;
 mod more;
 mod more_ui;
+mod names;
 mod native;
 mod import_ui;
 mod paths;
@@ -148,7 +152,16 @@ struct Job {
     /// 0.7.0: fetch the parts from front to back, and where a player reads now.
     in_order: bool,
     play_from: Arc<AtomicU64>,
+    /// 0.8.0: the name comes from the address, so the server may know a better one.
+    guessed: Arc<AtomicBool>,
+    /// Folder and name after that; see `place`.
+    moved: Arc<Mutex<Option<(PathBuf, String)>>>,
+    /// The folder for a name (Options > Folders).
+    sorter: Option<Arc<dyn Fn(&str) -> PathBuf + Send + Sync>>,
 }
+
+/// Folder with the pieces of a stream, in the folder of the download.
+const PIECES: &str = "pieces";
 
 /// 0.3.0: one connection of a download: its byte range and live state.
 #[derive(Clone)]
@@ -215,6 +228,9 @@ impl Job {
             torrent: None,
             in_order: false,
             play_from: Default::default(),
+            guessed: Default::default(),
+            moved: Default::default(),
+            sorter: None,
         }
     }
 
@@ -258,7 +274,13 @@ impl Job {
 
     /// Folder for the parts of this download only.
     pub(crate) fn work_dir(&self) -> PathBuf {
-        self.dest.join(".pim").join(&self.uuid)
+        self.place().0.join(".pim").join(&self.uuid)
+    }
+
+    /// Folder and name now. A running download can get its real name while `name` in the list
+    /// still has the first one (`take_new_names`).
+    pub(crate) fn place(&self) -> (PathBuf, String) {
+        self.moved.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| (self.dest.clone(), self.name.clone()))
     }
 
     pub(crate) fn expected(&self) -> String {
@@ -576,10 +598,10 @@ fn start(job: &Job) {
                     )),
                     _ => pimlog::info(format!(
                         "Download done: '{}' in {:.1}s, {} -> {}",
-                        job.name,
+                        job.place().1,
                         secs,
                         if job.stream && !job.ytdlp { "stream".to_string() } else { format!("{} bytes", job.done.load(Ordering::Relaxed)) },
-                        job.dest.join(&job.name).display()
+                        { let (folder, name) = job.place(); folder.join(name) }.display()
                     )),
                 }
             }
@@ -822,7 +844,17 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     job.ext_eta.store(u64::MAX, Ordering::Relaxed);
     job.set_phase("Starting\u{2026}");
     // Pausing keeps the parts in this folder; yt-dlp continues them.
-    let final_path = download::make_work_dir(job)?.join("video.mp4");
+    let dir = download::make_work_dir(job)?;
+    let final_path = dir.join("video.mp4");
+    // 0.8.0: yt-dlp writes the title here before it starts.
+    let title_file = dir.join("title.txt");
+    let _ = fs::remove_file(&title_file);
+    let title = |wait: bool| {
+        // Without a line end the title is still being written.
+        if let Ok(text) = fs::read_to_string(&title_file) && (wait || text.ends_with('\n')) {
+            download::settle_name(job, names::video(&text), false);
+        }
+    };
     let speed_limit = download::SPEED_LIMIT.load(Ordering::Relaxed);
     let format = job
         .quality
@@ -880,7 +912,10 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
     }
     // 0.2.2: machine-readable progress lines on stdout (one per update thanks to --newline).
     command.arg("--progress-template").arg(YTDLP_PROGRESS_TEMPLATE);
-    command.arg("-o").arg(&final_path).arg(&job.url);
+    if job.guessed.load(Ordering::Relaxed) {
+        command.arg("--print-to-file").arg("video:%(title)s").arg(title_file.display().to_string().replace('%', "%%"));
+    }
+    command.arg("-o").arg(final_path.display().to_string().replace('%', "%%")).arg(&job.url);
     command.stdin(std::process::Stdio::null());
     // 0.2.2: deno.exe (YouTube JS runtime) lives next to the app; when yt-dlp runs from the
     // updated copy in %LOCALAPPDATA% it finds deno through PATH.
@@ -898,6 +933,9 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
             cancelled = true;
             kill_tree(&mut child);
             break;
+        }
+        if job.guessed.load(Ordering::Relaxed) {
+            title(false);
         }
         match line_rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => progress.feed(job, &line),
@@ -941,6 +979,7 @@ fn ytdlp_download(job: &Job) -> Result<(), String> {
         pimlog::warn(format!("yt-dlp finished with warnings for '{}':\n{}", job.name, warnings.join("\n")));
     }
     pimlog::info(format!("yt-dlp exit code 0 for '{}'", job.name));
+    title(true);
     // 0.2.2: the finished row shows the real file size (was "1 B").
     let size = download::finish(job, &final_path)?;
     job.total.store(size, Ordering::Relaxed);
@@ -1055,42 +1094,22 @@ fn stream_download(job: &Job) -> Result<(), String> {
         return ytdlp_download(job);
     }
     let ffmpeg = find_ffmpeg().ok_or_else(|| concat!(exe!("ffmpeg"), " not found next to the app, in ", bin_dir!(), " or on PATH").to_string())?;
-    let proxied = proxy::url().is_some();
-    if proxy::is_socks() {
-        return Err("a stream cannot use a SOCKS5 proxy".into());
-    }
     // The size of a stream is not known before the end.
     job.total.store(0, Ordering::Relaxed);
-    job.done.store(0, Ordering::Relaxed);
     job.set_phase("");
-    // A stream cannot be continued: every start is a new file.
-    download::remove_work_dir(job);
-    let part = download::make_work_dir(job)?.join("stream.part");
+    let dir = download::make_work_dir(job)?;
+    let part = dir.join("stream.part");
+    let _ = fs::remove_file(&part);
+    // 0.8.0: ffmpeg gets everything through the gateway. The pieces that are on the disk are not
+    // downloaded again.
+    let pieces = dir.join(PIECES);
+    let kept = gateway::kept(&pieces);
+    job.done.store(kept, Ordering::Relaxed);
+    let gateway = gateway::Gateway::start(job, &pieces)?;
     let mut command = std::process::Command::new(ffmpeg);
-    command.args([
-        "-hide_banner",
-        "-y",
-        "-nostdin",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-loglevel",
-        "warning",
-        "-protocol_whitelist",
-        if proxied { "file,http,https,httpproxy,tcp,tls,crypto" } else { "file,http,https,tcp,tls,crypto" },
-    ]);
-    proxy::for_child(&mut command);
-    let mut header_block = String::new();
-    for (name, value) in &job.headers {
-        header_block.push_str(name);
-        header_block.push_str(": ");
-        header_block.push_str(value);
-        header_block.push_str("\r\n");
-    }
-    if !header_block.is_empty() {
-        command.arg("-headers").arg(header_block);
-    }
-    command.arg("-i").arg(&job.url);
+    command.args(["-hide_banner", "-y", "-nostdin", "-nostats", "-progress", "pipe:1", "-loglevel", "warning", "-protocol_whitelist", "http,tcp,crypto,data"]);
+    gateway.set_up(&mut command);
+    command.arg("-i").arg(gateway.address());
     command.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]);
     command.arg(&part);
     command.stdin(std::process::Stdio::null());
@@ -1099,11 +1118,10 @@ fn stream_download(job: &Job) -> Result<(), String> {
     own_group(&mut command);
     let secrets = pimlog::secrets_of(&job.headers);
     pimlog::info(format!(
-        "ffmpeg command: {} -hide_banner -y -nostdin -nostats -progress pipe:1 -loglevel warning -protocol_whitelist file,http,https,tcp,tls,crypto{} -i {} -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart -f mp4 {}",
-        pimlog::quote(&command.get_program().to_string_lossy()),
-        if job.headers.is_empty() { String::new() } else { format!(" -headers \"<{}: values not logged>\"", pimlog::header_names(&job.headers)) },
-        pimlog::quote(&pimlog::short_url(&job.url)),
-        pimlog::quote(&part.display().to_string())
+        "ffmpeg starts for {} through the gateway, headers [{}], {} on the disk already",
+        pimlog::short_url(&job.url),
+        pimlog::header_names(&job.headers),
+        human(kept)
     ));
     let mut child = command.spawn().map_err(|e| format!("ffmpeg could not be started: {e}"))?;
     let stderr = read_all(child.stderr.take());
@@ -1116,7 +1134,7 @@ fn stream_download(job: &Job) -> Result<(), String> {
             break;
         }
         match lines.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => stream_progress(job, &line),
+            Ok(line) => stream_progress(job, &line, kept),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
@@ -1125,23 +1143,32 @@ fn stream_download(job: &Job) -> Result<(), String> {
     let message = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
     let message = String::from_utf8_lossy(&message);
     job.set_phase("");
+    let problem = gateway.problem();
+    let live = gateway.is_live();
+    // Waits until nothing is written any more.
+    drop(gateway);
     if cancelled {
-        pimlog::info(format!("ffmpeg stopped for '{}' (paused or removed)", job.name));
-        download::remove_work_dir(job);
-        job.done.store(0, Ordering::Relaxed);
+        pimlog::info(format!("ffmpeg stopped for '{}' (paused or removed){}", job.name, if live { "; a live stream starts again" } else { "" }));
+        let _ = fs::remove_file(&part);
+        job.done.store(gateway::kept(&pieces), Ordering::Relaxed);
         return Ok(());
     }
     let status = status.map_err(|e| format!("ffmpeg could not be waited for: {e}"))?;
     // ffmpeg reports success when it had to leave out a piece of the stream.
     let incomplete = message.contains("Failed to open segment") || message.contains("failed too many times, skipping");
-    if !status.success() || incomplete {
-        download::remove_work_dir(job);
+    if !status.success() || incomplete || problem.is_some() {
+        // The complete pieces stay for the next try.
+        let _ = fs::remove_file(&part);
+        job.done.store(gateway::kept(&pieces), Ordering::Relaxed);
         pimlog::error(format!(
             "ffmpeg exit code {} for '{}'. stderr (last 4000 chars):\n{}",
             status.code().map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
             job.name,
             pimlog::scrub_with(&pimlog::tail(message.trim(), 4000), &secrets)
         ));
+        if let Some(problem) = problem {
+            return Err(problem);
+        }
         if status.success() {
             return Err("a piece of the stream could not be downloaded, so the video would not be complete".into());
         }
@@ -1157,11 +1184,12 @@ fn stream_download(job: &Job) -> Result<(), String> {
 }
 
 /// One `key=value` line of `ffmpeg -progress`: written bytes and the length of the video so far.
-fn stream_progress(job: &Job, line: &str) {
+/// `kept`: this much was there before; the number only goes up after that.
+fn stream_progress(job: &Job, line: &str, kept: u64) {
     match line.split_once('=') {
         Some(("total_size", size)) => {
-            if let Ok(size) = size.trim().parse() {
-                job.done.store(size, Ordering::Relaxed);
+            if let Ok(size) = size.trim().parse::<u64>() {
+                job.done.store(size.max(kept), Ordering::Relaxed);
             }
         }
         Some(("out_time", time)) => {
@@ -1273,6 +1301,9 @@ struct App {
     refresh: Option<refresh::Refresh>,
     refresh_results: refresh::Results,
     power: power::Power,
+    /// 0.8.0: why the settings could not be saved; shown until it works again.
+    config_problem: std::cell::RefCell<Option<String>>,
+    asks: browser_ui::Asks,
     queue_saved: u64,
     /// Limits as shown in Options (kept while they are switched off).
     speed_limit: u64,
@@ -1322,6 +1353,46 @@ struct Incoming {
     url: String,
     headers: Vec<(String, String)>,
     quality: Option<u32>,
+    /// 0.8.0: title of the page.
+    title: Option<String>,
+    /// It came with the secret key; otherwise the user is asked first.
+    trusted: bool,
+    reply: Option<Reply>,
+}
+
+/// 0.8.0: tells the browser what happened, once. It waits for that before it cancels its own
+/// download, so nothing gets lost when the app cannot add it.
+#[derive(Clone)]
+struct Reply {
+    tx: Sender<Result<String, String>>,
+    /// 0 = waiting, 1 = taken by the app, 2 = the browser does not wait any more.
+    state: Arc<std::sync::atomic::AtomicU8>,
+}
+
+impl Reply {
+    fn new() -> (Self, Receiver<Result<String, String>>) {
+        let (tx, rx) = mpsc::channel();
+        (Self { tx, state: Default::default() }, rx)
+    }
+
+    /// Before the download is added. False: the browser gave up and continues by itself.
+    fn take(&self) -> bool {
+        self.state.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+
+    fn send(&self, result: Result<String, String>) {
+        self.take();
+        let _ = self.tx.send(result);
+    }
+
+    fn wait(&self, rx: &Receiver<Result<String, String>>, limit: Duration) -> Result<String, String> {
+        match rx.recv_timeout(limit) {
+            Ok(result) => result,
+            // Just being added: that answer comes right away.
+            Err(_) if self.state.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst).is_err() => rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| Err("the app did not answer".into())),
+            Err(_) => Err("the app did not answer in time".into()),
+        }
+    }
 }
 
 const API_PORT: u16 = 18500;
@@ -1462,12 +1533,15 @@ fn start_api(tx: Sender<Incoming>) {
     });
 }
 
+/// Encrypted requests are twice as long as what is in them.
+const LARGEST_BODY: usize = 4 * 1024 * 1024;
+
 fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(clone) = stream.try_clone() else { return };
     // Request line + headers are capped at 64 KB.
-    let mut reader = BufReader::new(Read::take(clone, 64 * 1024 + 1024 * 1024));
+    let mut reader = BufReader::new(Read::take(clone, 64 * 1024 + LARGEST_BODY as u64));
     let mut line = String::new();
     // Fix: read_line returns Ok(0) when the client closed the connection (e.g. an aborted
     // browser fetch). Before, that empty line made the header loop below spin forever at
@@ -1524,7 +1598,7 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
         .get("content-length")
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0)
-        .min(1024 * 1024);
+        .min(LARGEST_BODY);
     let mut body = vec![0u8; length];
     if length > 0 && reader.read_exact(&mut body).is_err() {
         pimlog::warn(format!("API {method} {path}: body could not be read (400)"));
@@ -1544,7 +1618,34 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
         respond(&mut stream, 200, &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }).to_string(), &origin, "application/json");
         return;
     }
-    // 0.7.0: the option "start the app" of the extension.
+    // 0.8.0: a request from somebody who has the key (link.rs).
+    if method == "POST" && path == "/sealed" {
+        let Some(request) = link::receive(&body) else {
+            pimlog::warn("API /sealed: refused (401), made with another key or too old");
+            respond(&mut stream, 401, "{\"ok\":false,\"error\":\"key\"}", &origin, "application/json");
+            return;
+        };
+        let kind = extension_kind(&headers);
+        let answer = if request.value.get("hello").is_some() {
+            pimlog::info(format!("Browser extension {} has the key", request.value["hello"].as_str().unwrap_or("?")));
+            note_extension_contact(kind, "hello");
+            serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") })
+        } else {
+            take_request(&request.value, true, &origin, kind, &tx)
+        };
+        if kind != 0 {
+            browser_ui::SAFE.store(unix_now(), Ordering::Relaxed);
+        }
+        match request.answer(&answer) {
+            Ok(text) => respond(&mut stream, 200, &text, &origin, "application/json"),
+            Err(error) => {
+                pimlog::error(format!("API /sealed: {error}"));
+                respond(&mut stream, 500, "{\"ok\":false}", &origin, "application/json");
+            }
+        }
+        return;
+    }
+    // 0.7.0: the option "start the app" of extension 0.4.0.
     if method == "POST" && path == "/native" {
         let on = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get("on").and_then(|v| v.as_bool()));
         let (status, answer) = match (&origin, on) {
@@ -1566,51 +1667,60 @@ fn handle_api(mut stream: TcpStream, tx: Sender<Incoming>) {
             respond(&mut stream, 400, "{\"ok\":false,\"error\":\"invalid json\"}", &origin, "application/json");
             return;
         };
-        let Some(url) = value.get("url").and_then(|v| v.as_str()) else {
-            pimlog::warn("API /add: url missing (400)");
-            respond(&mut stream, 400, "{\"ok\":false,\"error\":\"url required\"}", &origin, "application/json");
-            return;
-        };
-        // A .torrent file on this computer: only from a second copy of this app, never from a browser.
-        let local_file = origin.is_none() && url.to_ascii_lowercase().ends_with(".torrent") && Path::new(url).is_absolute();
-        let magnet = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?"));
-        if !(url.starts_with("http://") || url.starts_with("https://") || magnet || local_file) {
-            pimlog::warn(format!("API /add: not an http(s) url (400): {}", pimlog::short_url(url)));
-            respond(&mut stream, 400, "{\"ok\":false,\"error\":\"http(s) or magnet only\"}", &origin, "application/json");
-            return;
-        }
-        let mut forwarded = Vec::new();
-        if let Some(map) = value.get("headers").and_then(|v| v.as_object()) {
-            for (name, value) in map {
-                if let Some(value) = value.as_str() {
-                    if !name.contains('\r') && !name.contains('\n') && !value.contains('\r') && !value.contains('\n') {
-                        forwarded.push((name.to_string(), value.to_string()));
-                    }
-                }
-            }
-        }
-        let quality = value
-            .get("quality")
-            .and_then(|v| v.as_u64())
-            .map(|q| (q as u32).clamp(144, 4320));
-        pimlog::info(format!(
-            "API /add received: url={} name={} quality={} headers={} [{}]",
-            pimlog::short_url(url),
-            value.get("filename").or_else(|| value.get("name")).and_then(|v| v.as_str()).unwrap_or("-"),
-            quality.map(|q| q.to_string()).unwrap_or_else(|| "best".into()),
-            forwarded.len(),
-            pimlog::header_names(&forwarded)
-        ));
-        if tx.send(Incoming { url: url.to_string(), headers: forwarded, quality }).is_ok() {
-            note_extension_contact(extension_kind(&headers), "download");
-            respond(&mut stream, 200, "{\"ok\":true}", &origin, "application/json");
-        } else {
-            pimlog::error("API /add: could not hand the URL to the app window (500)");
-            respond(&mut stream, 500, "{\"ok\":false}", &origin, "application/json");
-        }
+        // No key: an older extension, or another program. The user decides (browser_ui.rs).
+        let answer = take_request(&value, false, &origin, extension_kind(&headers), &tx);
+        let status = if answer["ok"] == true { 200 } else { 403 };
+        respond(&mut stream, status, &answer.to_string(), &origin, "application/json");
         return;
     }
     respond(&mut stream, 404, "Not Found", &origin, "text/plain");
+}
+
+/// A download from the browser or from a second copy of the app. Answers when it is in the list.
+fn take_request(value: &serde_json::Value, trusted: bool, origin: &Option<String>, kind: u64, tx: &Sender<Incoming>) -> serde_json::Value {
+    let refused = |error: &str| {
+        pimlog::warn(format!("API: not added: {error}"));
+        serde_json::json!({ "ok": false, "error": error })
+    };
+    let Some(url) = value.get("url").and_then(|v| v.as_str()) else { return refused("url required") };
+    // A .torrent file on this computer: only from a second copy of this app, never from a browser.
+    let local_file = trusted && origin.is_none() && url.to_ascii_lowercase().ends_with(".torrent") && Path::new(url).is_absolute();
+    let magnet = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?"));
+    if !(url.starts_with("http://") || url.starts_with("https://") || magnet || local_file) {
+        return refused("only http(s) and magnet links");
+    }
+    let mut forwarded = Vec::new();
+    if let Some(map) = value.get("headers").and_then(|v| v.as_object()) {
+        for (name, value) in map {
+            if let Some(value) = value.as_str() {
+                if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
+                    forwarded.push((name.to_string(), value.to_string()));
+                }
+            }
+        }
+    }
+    let quality = value.get("quality").and_then(|v| v.as_u64()).map(|q| (q as u32).clamp(144, 4320));
+    let title = value.get("title").and_then(|v| v.as_str()).map(|t| t.chars().take(200).collect::<String>()).filter(|t| !t.trim().is_empty());
+    pimlog::info(format!(
+        "API received{}: url={} quality={} headers={} [{}]",
+        if trusted { "" } else { " without the key" },
+        pimlog::short_url(url),
+        quality.map(|q| q.to_string()).unwrap_or_else(|| "best".into()),
+        forwarded.len(),
+        pimlog::header_names(&forwarded)
+    ));
+    let (reply, rx) = Reply::new();
+    if tx.send(Incoming { url: url.to_string(), headers: forwarded, quality, title, trusted, reply: Some(reply.clone()) }).is_err() {
+        return refused("the app is closing");
+    }
+    let limit = Duration::from_secs(if trusted { 25 } else { browser_ui::ASK_SECS });
+    match reply.wait(&rx, limit) {
+        Ok(name) => {
+            note_extension_contact(kind, "download");
+            serde_json::json!({ "ok": true, "name": name })
+        }
+        Err(error) => refused(&error),
+    }
 }
 
 fn respond(stream: &mut TcpStream, status: u16, body: &str, origin: &Option<String>, content_type: &str) {
@@ -1618,6 +1728,7 @@ fn respond(stream: &mut TcpStream, status: u16, body: &str, origin: &Option<Stri
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         _ => "Internal Server Error",
@@ -1691,6 +1802,8 @@ impl App {
             refresh: None,
             refresh_results: Default::default(),
             power: Default::default(),
+            config_problem: Default::default(),
+            asks: Default::default(),
             queue_saved: 0,
             speed_limit: config.speed_limit.unwrap_or(0),
             host_limit: config.host_limit.unwrap_or(0),
@@ -1756,8 +1869,18 @@ impl App {
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            if let Ok(text) = serde_json::to_string_pretty(&config) {
-                let _ = fs::write(path, text);
+            // 0.8.0: completely or not at all. A link to a file somewhere else stays a link.
+            let path = fs::canonicalize(&path).unwrap_or(path);
+            let result = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string()).and_then(|text| download::write_atomic(&path, &text).map_err(|e| e.to_string()));
+            let mut problem = self.config_problem.borrow_mut();
+            match result {
+                Ok(()) => *problem = None,
+                Err(error) => {
+                    if problem.is_none() {
+                        pimlog::error(format!("The settings could not be saved in {}: {error}", path.display()));
+                    }
+                    *problem = Some(format!("Your settings could not be saved: {}", short_reason(&error)));
+                }
             }
         }
     }
@@ -1782,6 +1905,11 @@ impl App {
     }
 
     fn add_url(&mut self, url: String, headers: Vec<(String, String)>, quality: Option<u32>) -> bool {
+        self.add_titled(url, headers, quality, None)
+    }
+
+    /// `title`: of the page with the stream, for a stream without a name of its own.
+    fn add_titled(&mut self, url: String, headers: Vec<(String, String)>, quality: Option<u32>, title: Option<String>) -> bool {
         if let Some(source) = torrents::Source::of(&url, headers.clone()) {
             self.add_torrent(source);
             return true;
@@ -1796,6 +1924,9 @@ impl App {
         let mut name = if ytdlp { youtube_name(&url) } else { filename_from_url(&url) };
         if stream {
             name = Path::new(&name).with_extension("mp4").display().to_string();
+        }
+        if let Some(better) = title.filter(|_| stream && !ytdlp && names::weak_stream(&name)).and_then(|t| names::video(&t)) {
+            name = better;
         }
         // 0.7.0: the folder for this type of file or this site. Made when it is not there yet.
         let folder = self.more.folder_for(&name, &url, &self.folder);
@@ -1824,7 +1955,11 @@ impl App {
             if self.auto_start { "on" } else { "off" }
         ));
         let mut job = Job::new(url, folder, name, self.connections, headers, stream, ytdlp, quality);
-        job.in_order = self.more.in_order && play::kind(&job.name).is_some();
+        job.in_order = self.more.in_order;
+        // The server, or yt-dlp, may know a better name; then the folder can be another one too.
+        job.guessed.store(!stream || ytdlp, Ordering::Relaxed);
+        let (rules, normal, url) = (self.more.clone(), self.folder.clone(), job.url.clone());
+        job.sorter = Some(Arc::new(move |name| rules.folder_for(name, &url, &normal)));
         self.jobs.push(job);
         self.status = if self.auto_start { "Added to queue.".into() } else { "Added; auto-start is off.".into() };
         self.save_config();
@@ -1835,6 +1970,15 @@ impl App {
     }
 
 
+
+    /// Real names that running downloads found meanwhile.
+    fn take_new_names(&mut self) {
+        for job in &mut self.jobs {
+            if job.moved.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(folder, name)| (folder, name) != (&job.dest, &job.name)) {
+                (job.dest, job.name) = job.place();
+            }
+        }
+    }
 
     fn apply_schedule(&mut self) {
         if !self.schedule_enabled {
@@ -2120,6 +2264,9 @@ fn main() -> eframe::Result {
         app.load_queue();
         app.load_feeds();
         app.load_waiting();
+        if let Err(error) = link::key() {
+            pimlog::error(error);
+        }
         native::refresh();
     }
     app.close_selftest = demo && args.iter().any(|a| a == "--close-selftest");
@@ -2196,6 +2343,9 @@ fn main() -> eframe::Result {
         }
         if args.iter().any(|a| a == "--demo-select") {
             app.selection = app.jobs.iter().skip(3).take(4).map(|j| j.id).collect();
+        }
+        if args.iter().any(|a| a == "--demo-ask") {
+            app.demo_ask();
         }
         if args.iter().any(|a| a == "--demo-refresh") {
             app.demo_refresh();

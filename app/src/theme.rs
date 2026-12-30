@@ -595,11 +595,13 @@ pub fn set_theme_info(kind: ThemeKind) {
 /// 0.5.0: "refresh" is true while the app waits for a new link of an expired download.
 pub fn ping_json() -> String {
     let refresh = crate::refresh::WAITING.load(Ordering::Relaxed);
+    // 0.8.0: false until an extension has shown that it knows the key; then it says so.
+    let greeted = crate::browser_ui::SAFE.load(Ordering::Relaxed) > 0;
     let theme = THEME_INFO.lock().map(|s| s.clone()).unwrap_or_default();
     if theme.is_empty() {
-        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh}}}")
+        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh},\"greeted\":{greeted}}}")
     } else {
-        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh},\"theme\":{theme}}}")
+        format!("{{\"ok\":true,\"app\":\"Pro Internet Manager\",\"refresh\":{refresh},\"greeted\":{greeted},\"theme\":{theme}}}")
     }
 }
 

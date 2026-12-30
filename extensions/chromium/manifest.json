@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Pro Internet Manager Bridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Send links and media to the local Pro Internet Manager (by Triwar Design), including the current login cookies. Follows the app theme.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0m1HLP/EE/iQZkgQDcPnkuASEDynL39SUjsO/L7/WsIxQQtQsw2S47ekkJdKDVBGm1i8XpCKnPo7f84e5TPZJCMMF86Jpb2htlH6zFFH4IXBbA50PMuWe2dFmKThnTTs8KGslZBMjlq0jws2BAZ8rMe4j51WIZeTuJ2YjIsleVYfETs2cuSda/amsAuq6eEcaNHqLCnQkdmYsI8vVJDkjAAz2Bgc8CTcy8DiyUswApqmM3Y2y3f/ayHCHz94qw4mqHQJwEqAEYtB4BzJNrwahj3rVhRQGLZ5rRzai1FawajiWeXYy2Rcrlhw793+JaSzlF41aa3ebuc5G5OtwxdCzQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
     "contextMenus",
@@ -12,11 +13,9 @@
     "notifications",
     "cookies",
     "webRequest",
+    "nativeMessaging",
     "alarms",
     "scripting"
-  ],
-  "optional_permissions": [
-    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>",

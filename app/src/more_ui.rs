@@ -437,7 +437,7 @@ impl App {
         }
         note(ui, "Used for downloads, YouTube, feeds and updates that start from now on. What cannot use it stops with an error; nothing goes around the proxy.");
         ui.add_space(4.0);
-        note(ui, "Torrents need a SOCKS5 proxy, and find fewer people with it. Streams (HLS, DASH) need an HTTP proxy.");
+        note(ui, "Torrents need a SOCKS5 proxy, and find fewer people with it.");
         ui.add_space(4.0);
         note(ui, "The password is saved on this computer in a file that only you can read.");
         if *p != before {

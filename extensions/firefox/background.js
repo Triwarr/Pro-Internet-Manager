@@ -50,7 +50,7 @@ async function pingApp() {
     let data = {};
     try { data = await response.json(); } catch (_) {}
     const theme = data && data.theme ? await applyTheme(data.theme) : currentTheme;
-    return { ok: true, theme };
+    return { ok: true, theme, greet: Boolean(data && data.greeted === false) };
   } catch (_) {
     return { ok: false, theme: currentTheme };
   }
@@ -66,6 +66,7 @@ let pingFailures = 0;
 async function pingLoop() {
   clearTimeout(pingTimer);
   const result = await pingApp();
+  if (result.ok && result.greet) await greet();
   pingFailures = result.ok ? 0 : pingFailures + 1;
   const delay = result.ok ? 15000 : (pingFailures <= 20 ? 3000 : 10000);
   pingTimer = setTimeout(pingLoop, delay);
@@ -200,13 +201,97 @@ async function notify(title, message) {
   }
 }
 
-// 0.4.0: "Start the app when it is not running" (optional permission nativeMessaging). The browser
-// starts a small copy of the app, which starts the app itself and answers when it is ready.
+// 0.5.0: every request to the app is encrypted with a secret key that only the app and this
+// extension know (AES-256-GCM). So a program that took over the port cannot read a cookie, and it
+// cannot pretend that a download was added. The key comes from the app through the browser
+// (nativeMessaging), or the user pasted it in the settings.
 const NATIVE_HOST = "io.github.triwarr.pro_internet_manager";
+const NO_KEY = "No connection key. Start Pro Internet Manager 0.8.0 or newer once, or paste its key in the settings of this extension.";
+let nativeKey = null;
+
+function fromHex(text) {
+  return new Uint8Array((text.match(/../g) || []).map(pair => parseInt(pair, 16)));
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function getKey(fresh) {
+  const stored = await browser.storage.local.get({ pasteKey: "" });
+  let text = stored.pasteKey;
+  if (!text) {
+    if (!nativeKey || fresh) {
+      const answer = await browser.runtime.sendNativeMessage(NATIVE_HOST, { key: true }).catch(error => {
+        console.warn("No key from the app", error);
+        return null;
+      });
+      nativeKey = answer && answer.key;
+    }
+    text = nativeKey;
+  }
+  if (!/^[0-9a-f]{64}$/.test(text || "")) throw new Error(NO_KEY);
+  return crypto.subtle.importKey("raw", fromHex(text), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+const purpose = text => new TextEncoder().encode(text);
+
+// Sends one encrypted request and returns the answer, which only the real app can give.
+async function sealed(value, fresh) {
+  const settings = await getSettings();
+  const key = await getKey(fresh);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const text = new TextEncoder().encode(JSON.stringify(Object.assign({ time: Math.floor(Date.now() / 1000) }, value)));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: purpose("pim-request") }, key, text);
+  let response;
+  try {
+    response = await fetch("http://127.0.0.1:" + settings.apiPort + "/sealed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ iv: toHex(iv), data: toHex(new Uint8Array(data)) })
+    });
+  } catch (_) {
+    throw Object.assign(new Error("Pro Internet Manager is not running"), { offline: true });
+  }
+  if (response.status === 401) {
+    // The app has another key now: ask for it once more.
+    if (!fresh) return sealed(value, true);
+    throw new Error("The connection key is not right. Copy it again in the app: Options > Browser extension.");
+  }
+  if (response.status === 404) throw new Error("This extension needs Pro Internet Manager 0.8.0 or newer");
+  if (!response.ok) throw new Error("Pro Internet Manager answered " + response.status);
+  try {
+    const answer = await response.json();
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromHex(answer.iv), additionalData: purpose("pim-answer:" + toHex(iv)) }, key, fromHex(answer.data));
+    return JSON.parse(new TextDecoder().decode(plain));
+  } catch (_) {
+    throw new Error("Another program answered instead of Pro Internet Manager. Nothing was added.");
+  }
+}
+
+// Tells the app that this extension has the key.
+async function hello() {
+  try {
+    const answer = await sealed({ hello: browser.runtime.getManifest().version });
+    return { ok: Boolean(answer.ok) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+// After a start of the app or the browser. When it fails (no key), not again for five minutes.
+let nextHello = 0;
+async function greet() {
+  if (Date.now() < nextHello) return;
+  nextHello = (await hello()).ok ? 0 : Date.now() + 300000;
+}
+
+// 0.4.0: "Start the app when it is not running". The browser starts a small copy of the app, which
+// starts the app itself and answers when it is ready.
 let starting = null;
 async function startApp() {
   const stored = await browser.storage.local.get({ startApp: false });
-  if (!stored.startApp || !browser.runtime.sendNativeMessage) return false;
+  if (!stored.startApp) return false;
   if (!starting) {
     starting = browser.runtime.sendNativeMessage(NATIVE_HOST, { start: true })
       .then(answer => Boolean(answer && answer.ok))
@@ -226,24 +311,18 @@ async function send(url, tab, quality) {
   const headers = magnet ? {} : await headersFor(url, tab);
   const payload = { url, headers };
   if (Number.isFinite(Number(quality)) && quality) payload.quality = Number(quality);
-  const post = () => fetch("http://127.0.0.1:" + settings.apiPort + "/add", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  let response;
+  // For a stream without a name of its own, such as index.m3u8.
+  if (tab && tab.title && /\.(m3u8|mpd)([?#]|$)/i.test(url)) payload.title = tab.title;
+  let data;
   try {
-    response = await post();
+    data = await sealed(payload);
   } catch (error) {
     // Nobody answers: start the app when the user switched that on (Bridge settings).
-    if (!(await startApp())) throw new Error("Pro Internet Manager is not running");
-    response = await post();
+    if (!error.offline || !(await startApp())) throw error;
+    data = await sealed(payload);
   }
-  if (!response.ok) {
-    throw new Error("Download Manager answered " + response.status);
-  }
-  const data = await response.json();
-  if (!data.ok) throw new Error(data.error || "Download Manager refused the URL");
+  // The app answers when the download is in its list, not earlier.
+  if (!data.ok) throw new Error(data.error || "Pro Internet Manager did not add it");
   await notify("Sent to Pro Internet Manager", url);
   return true;
 }
@@ -300,9 +379,10 @@ browser.downloads.onCreated.addListener(async (item) => {
     if (!settings.takeover && !(await appWaitsForLink())) return;
     if (item.byExtensionId) return;
     const tab = item.tabId >= 0 ? await browser.tabs.get(item.tabId) : null;
+    // Fails when the app did not add it; then the browser just goes on.
     await send(item.url, tab);
-    await browser.downloads.cancel(item.id);
-    await browser.downloads.erase({ id: item.id });
+    try { await browser.downloads.cancel(item.id); } catch (_) {}
+    try { await browser.downloads.erase({ id: item.id }); } catch (_) {}
   } catch (error) {
     console.warn("Download takeover failed", error);
   }
@@ -325,6 +405,11 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
   }
   if (message.type === "ping") {
     return await pingApp();
+  }
+  if (message.type === "hello") {
+    nativeKey = null;
+    nextHello = 0;
+    return await hello();
   }
   if (message.type === "getTheme") {
     return { ok: true, theme: currentTheme };

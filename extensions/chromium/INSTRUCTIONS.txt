@@ -17,10 +17,12 @@ Note:
 - Keep this folder. If you move or delete it, the extension stops working.
 - Chrome may show a warning at startup about extensions in developer mode.
   That is normal for unpacked extensions; just dismiss it.
+- Coming from extension 0.4.0 or older: click "Remove" there once, and load this folder again.
+  The extension has a fixed name now, which the safe connection to the app needs.
 - After updating the folder: click the round arrow (Reload) on chrome://extensions.
 
 Differences from the Firefox version:
 - Theme sync every 30 seconds (Chromium minimum) instead of 15.
-- "Take over browser downloads" cancels the download right after it starts;
+- "Take over browser downloads" cancels the download when the app has it;
   it may briefly appear in the download list.
 - No support for Firefox containers (cookies come from the default profile).

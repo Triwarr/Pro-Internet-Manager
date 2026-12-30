@@ -43,8 +43,14 @@ impl Default for Results {
     }
 }
 
-fn host(url: &str) -> String {
-    reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).unwrap_or_default()
+/// The same website: scheme, host and port. A cookie of a secure page must not go out over http.
+fn same_origin(a: &str, b: &str) -> bool {
+    let origin = |url: &str| reqwest::Url::parse(url).ok().filter(|u| u.host_str().is_some()).map(|u| u.origin());
+    origin(a).is_some_and(|a| origin(b) == Some(a))
+}
+
+pub(crate) fn is_login(header: &str) -> bool {
+    ["cookie", "authorization", "proxy-authorization"].iter().any(|n| header.eq_ignore_ascii_case(n))
 }
 
 /// The page a download was started from (the Referer that the extension sends).
@@ -87,11 +93,14 @@ impl App {
 
     /// Downloads from the browser: added to the list, or used as the new link that is awaited.
     pub(crate) fn receive(&mut self, ctx: &egui::Context) {
+        self.take_new_names();
         while let Ok(request) = self.api_rx.try_recv() {
-            if self.refresh.is_some() && !is_ytdlp_url(&request.url) {
+            if !request.trusted {
+                self.ask_first(request);
+            } else if self.refresh.is_some() && !is_ytdlp_url(&request.url) {
                 self.check_link(request, false, ctx);
             } else {
-                self.add_url(request.url, request.headers, request.quality);
+                self.accept(request);
             }
         }
         while let Ok(done) = self.refresh_results.rx.try_recv() {
@@ -128,21 +137,24 @@ impl App {
                 self.end_refresh();
                 let Some(job) = self.jobs.iter_mut().find(|j| j.id == done.id) else { return };
                 pimlog::info(format!("Refresh address: new link accepted for '{}', {} bytes are kept", job.name, job.done.load(Ordering::Relaxed)));
-                job.url = done.request.url;
-                job.headers = done.request.headers;
+                job.url = done.request.url.clone();
+                job.headers = done.request.headers.clone();
                 start(job);
+                if let Some(reply) = &done.request.reply {
+                    reply.send(Ok(job.name.clone()));
+                }
                 self.status = format!("New link found, continuing {}.", job.name);
             }
             Link::Same => {
                 if !done.pasted {
-                    self.add_url(done.request.url, done.request.headers, done.request.quality);
+                    self.accept(done.request);
                 }
             }
             Link::Other(reason) => {
                 pimlog::info(format!("Refresh address: not the same file. {reason}"));
                 let mut note = reason;
                 if !done.pasted {
-                    self.add_url(done.request.url, done.request.headers, done.request.quality);
+                    self.accept(done.request);
                     note.push_str(" It was added as a new download.");
                 }
                 if let Some(refresh) = self.refresh.as_mut().filter(|_| waiting) {
@@ -151,6 +163,10 @@ impl App {
             }
             Link::Refused(reason) => {
                 pimlog::warn(format!("Refresh address: new link not usable. {reason}"));
+                // The browser keeps its own download then.
+                if let Some(reply) = &done.request.reply {
+                    reply.send(Err(reason.clone()));
+                }
                 if let Some(refresh) = self.refresh.as_mut().filter(|_| waiting) {
                     refresh.note = Some((true, reason));
                 }
@@ -216,13 +232,30 @@ impl App {
         if paste {
             let url = refresh.paste.trim().to_string();
             // Cookies belong to the old site: only send them again to the same one.
-            let same_host = host(&url) == host(&job.url);
-            let headers = job.headers.iter().filter(|(n, _)| same_host || !(n.eq_ignore_ascii_case("cookie") || n.eq_ignore_ascii_case("authorization"))).cloned().collect();
+            let same = same_origin(&url, &job.url);
+            let headers = job.headers.iter().filter(|(n, _)| same || !is_login(n)).cloned().collect();
             let quality = job.quality;
-            self.check_link(Incoming { url, headers, quality }, true, ctx);
+            self.check_link(Incoming { url, headers, quality, title: None, trusted: true, reply: None }, true, ctx);
         } else if cancel || !open {
             pimlog::info("Refresh address: cancelled");
             self.end_refresh();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookies_stay_with_their_website() {
+        let old = "https://example.org/a.zip";
+        for good in ["https://example.org/b.zip?x=1", "https://EXAMPLE.org:443/b.zip"] {
+            assert!(same_origin(good, old), "{good}");
+        }
+        for other in ["http://example.org/a.zip", "https://example.org:8443/a.zip", "https://www.example.org/a.zip", "https://example.org.evil.test/a.zip", "https://example.org@evil.test/a.zip", "nonsense", ""] {
+            assert!(!same_origin(other, old), "{other}");
+        }
+        assert!(!same_origin("", "") && is_login("COOKIE") && is_login("authorization") && !is_login("Referer"));
     }
 }

@@ -136,7 +136,8 @@ The downloads in these pictures are samples.
 **Downloading**
 - Several connections for every file (8 by default), with pause and resume, also after a restart
 - Videos from YouTube and other sites through yt-dlp and ffmpeg; yt-dlp keeps itself up to date
-- Streams (HLS and DASH), except protected ones (DRM)
+- Streams (HLS and DASH), also with pause and resume, except protected ones (DRM)
+- The **real name** of a file, also from a link such as `download.php?id=1`, and the title of a YouTube video
 - **Refresh download address**: when a link has expired (HTTP 401, 403 or 410), the app opens the page it came from,
   takes the new link and checks that it is the same file
 - **Play while downloading**: opens mpv, VLC or your own player; the part you want to see is fetched first
@@ -156,6 +157,9 @@ The downloads in these pictures are samples.
 
 **Browser**
 - Extension for Firefox-based browsers (signed by Mozilla) and for Chromium-based ones
+- **Private line**: the extension and the app share a secret key, and everything between them is encrypted. No other program
+  can add downloads or read your logins
+- The browser stops its own download only when the app really has it
 - A globe on pages with video or audio lists the sources, with type and quality
 - Right-click a link or magnet link: *Download with Pro Internet Manager*
 - Can **start the app** when it is not running
@@ -245,7 +249,9 @@ cd ProInternetManager-VERSION-linux-x86_64
 | `app/src/queue.rs`, `refresh.rs`, `verify.rs` | The saved list; new links for expired ones; SHA-256 |
 | `app/src/play.rs`, `feeds.rs`, `more.rs`, `more_ui.rs` | Playing while downloading; RSS feeds; folders, slow mode and copied links; their windows and options |
 | `app/src/remote.rs`, `app/src/phone/` | Control from the phone: the small HTTPS server and its page |
-| `app/src/proxy.rs`, `native.rs` | The proxy; the browser starting the app |
+| `app/src/link.rs`, `native.rs`, `browser_ui.rs` | The private line to the browser extension: encryption, passing on the key and starting the app, the question for requests without the key |
+| `app/src/gateway.rs` | Streams: gets the pieces for ffmpeg and keeps them for a pause |
+| `app/src/names.rs`, `proxy.rs` | Real names of downloads; the proxy |
 | `app/src/power.rs`, `import_ui.rs` | Sleep and shut down; importing links and the limits |
 | `app/src/main.rs`, `ui.rs`, `progress_ui.rs`, `extras_ui.rs` | The app and its state, the main window, the download window, and the Help and exit windows |
 | `app/src/theme.rs` | Themes and controls (egui) |
@@ -258,6 +264,10 @@ cd ProInternetManager-VERSION-linux-x86_64
 
 **A download.** Every download has a folder `.pim/<uuid>/` with one file per connection and a manifest (size, ETag, Last-Modified, ranges). Resuming uses `If-Range`, checks `Content-Range` exactly and compares the last bytes on disk with the server; if anything differs the download starts again from byte 0. The file gets its name only when every part is complete and written to the disk.
 
+**The browser.** The app writes a random key (256 bits) to a file that only you can read. The browser gets it through *native messaging*: it starts a second copy of the app, and only passes the answer on to this extension. Every request and answer on port 18500 is encrypted with that key (AES-256-GCM), counts for two minutes and works once. The app answers when the download is in its list. A request without the key, from an older extension or another program, only does something after you say yes. Programs that run under your own account can read the key file, just like your other files.
+
+**A stream.** ffmpeg gets every piece from a small gateway in the app. The gateway adds your login, only for the website it belongs to, so it is never on a command line. It also keeps to the speed limit and the proxy, and it saves the finished pieces, so a stream continues after a pause.
+
 **A torrent.** The engine writes to numbered files in the same `.pim/<uuid>/` folder and never sees a real name; names from a torrent are made safe first. When all chosen files are complete and checked, they get their names. `app/vendor/` has one small library of the engine with two changes: it works on computers without IPv6, and it does not use UDP trackers when there is a proxy.
 
 **The phone.** `remote.rs` is a small HTTPS server (port 18543) with a certificate that is made on your computer. A phone sends a code (128 bits, once, 10 minutes) and gets its own key (256 bits); only a SHA-256 of that key is saved. Without the option *Also from outside my home*, connections from public addresses are refused. Five wrong keys lock an address out for 15 minutes.
@@ -266,14 +276,15 @@ cd ProInternetManager-VERSION-linux-x86_64
 
 ## Known limitations
 
-- Streams (HLS and DASH) can't continue halfway: after a pause they start again.
+- A live stream starts again after a pause: the past isn't on the server any more.
+- A stream needs twice its size on the disk until it is finished, because its pieces are kept for a pause.
 - Protected videos (DRM) can't be downloaded.
 - Torrents: magnet links that are only for BitTorrent v2 don't work yet, and tying torrents to one connection isn't possible on Windows.
-- With a proxy: torrents need SOCKS5 (they then find fewer people), and streams need HTTP.
+- With a proxy, torrents need SOCKS5, and they then find fewer people.
 - Copied links: on GNOME with Wayland the app only sees them while its window is active.
 - The phone page shows a warning about the certificate once, because it isn't from a paid company.
 - The app needs a graphical screen (X11 or Wayland); it has no text-only mode.
-- The total speed limit doesn't apply to streams, and YouTube downloads take a change over at their next start.
+- YouTube downloads take a change of the speed limit over at their next start.
 - Logins aren't saved. After a restart, a site that needs one may ask for a new link.
 - The builds for Windows and Mac aren't signed with a paid certificate, so both systems ask once if you trust the app.
 

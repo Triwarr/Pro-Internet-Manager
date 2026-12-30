@@ -24,6 +24,7 @@ fn no_parts(dir: &Path) -> bool {
 /// One test, because the engine and the settings are shared by the whole process.
 #[test]
 fn torrents() {
+    let _turn = crate::download::LIMIT_TEST.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: set before the engine starts; no other test reads or writes these variables.
     unsafe {
         std::env::set_var("PIM_TORRENT_TEST", "127.0.0.1:45871");

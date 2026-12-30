@@ -224,7 +224,7 @@ pub(crate) fn finish(job: &Job, file: &Path) -> Result<u64, String> {
 
 /// Bytes per second for all downloads together; 0 = no limit.
 pub(crate) static SPEED_LIMIT: AtomicU64 = AtomicU64::new(0);
-/// Tests that change the limit take turns.
+/// Tests that change the limit, or need most of the computer, take turns.
 #[cfg(test)]
 pub(crate) static LIMIT_TEST: Mutex<()> = Mutex::new(());
 /// Connections to one server for all downloads together; 0 = no limit.

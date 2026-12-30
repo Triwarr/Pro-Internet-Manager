@@ -16,7 +16,8 @@ jobs:
         with: { python-version: '3.12' }
       - name: ffmpeg
         shell: bash
-        run: case "$RUNNER_OS" in Windows) choco install -y --no-progress ffmpeg;; Linux) sudo apt-get install -y ffmpeg;; macOS) brew install ffmpeg;; esac
+        run: |
+          case "$RUNNER_OS" in Windows) choco install -y --no-progress ffmpeg;; Linux) sudo apt-get install -y ffmpeg;; macOS) A=arm64/1795207104_9.1; [ "$(uname -m)" = x86_64 ] && A=amd64/1795212433_9.1; mkdir -p "$HOME/ff"; curl -fsSL -o ff.zip "https://ffmpeg.martin-riedl.de/download/macos/$A/ffmpeg.zip"; unzip -q ff.zip -d "$HOME/ff"; rm ff.zip; echo "$HOME/ff" >> "$GITHUB_PATH";; esac
       - run: cargo test --release --locked --manifest-path app/Cargo.toml
       - run: cargo build --release --locked --manifest-path app/Cargo.toml
       - run: pip install selenium
@@ -31,15 +32,3 @@ jobs:
         if: always()
         shell: bash
         run: tail -60 "$APPDATA/Pro Internet Manager/logs/pim.log" "$HOME/.config/Pro Internet Manager/logs/pim.log" "$HOME/Library/Application Support/Pro Internet Manager/logs/pim.log" 2>/dev/null || true
-  shots:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: app }
-      - run: cargo build --release --locked --manifest-path app/Cargo.toml
-      - shell: pwsh
-        run: |
-          tests/screenshots_windows.ps1 -Exe (Resolve-Path app/target/release/rust-download-manager.exe) -Out C:\shots
-          Get-ChildItem C:\shots\*.png | % { "PNG $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }

@@ -128,6 +128,7 @@ fn content(ffmpeg: &Path, file: &str) -> String {
 
 #[test]
 fn streams_with_ffmpeg() {
+    let _turn = crate::download::LIMIT_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let Some(ffmpeg) = find_ffmpeg() else { return println!("no ffmpeg here") };
     let dir = std::env::temp_dir().join(format!("pim-stream-{}", crate::download::new_uuid()));
     let (src, dl) = (dir.join("src"), dir.join("dl"));
@@ -176,17 +177,21 @@ fn streams_with_ffmpeg() {
     assert_eq!(content(&ffmpeg, dl.join("one.mp4").to_str().unwrap()), expected);
     assert!(!one.work_dir().exists());
 
-    // DASH, also with a redirect. (No pause.)
-    let expected = content(&ffmpeg, src.join("dash.mpd").to_str().unwrap());
-    let two = job("/moved/dash.mpd", "two.mp4");
-    start(&two);
-    wait("dash", 60, || matches!(two.status(), Status::Done | Status::Error));
-    assert_eq!(two.error().unwrap_or_default(), "");
-    assert!(expected.lines().count() > 290 && content(&ffmpeg, dl.join("two.mp4").to_str().unwrap()) == expected);
+    // DASH, also with a redirect. (No pause.) The ffmpeg of Homebrew cannot read DASH; ours can.
+    let known = String::from_utf8_lossy(&Command::new(&ffmpeg).args(["-v", "error", "-demuxers"]).output().unwrap().stdout).contains(" dash ");
+    if known {
+        let expected = content(&ffmpeg, src.join("dash.mpd").to_str().unwrap());
+        let two = job("/moved/dash.mpd", "two.mp4");
+        start(&two);
+        wait("dash", 60, || matches!(two.status(), Status::Done | Status::Error));
+        assert_eq!(two.error().unwrap_or_default(), "");
+        assert!(expected.lines().count() > 290 && content(&ffmpeg, dl.join("two.mp4").to_str().unwrap()) == expected);
+    } else {
+        println!("this ffmpeg has no DASH");
+    }
 
     // The speed limit: about 4.5 MB at 1.5 MB per second.
     let size: u64 = fs::read_dir(&src).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "ts")).map(|f| f.metadata().unwrap().len()).sum();
-    let _limit = crate::download::LIMIT_TEST.lock().unwrap_or_else(|e| e.into_inner());
     crate::download::SPEED_LIMIT.store(size / 3, Ordering::Relaxed);
     let three = job("/index.m3u8", "three.mp4");
     let began = Instant::now();

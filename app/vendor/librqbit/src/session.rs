@@ -994,7 +994,7 @@ impl Session {
                             futs.push(
                                 session.check_incoming_connection(addr, A::KIND, Box::new(read), Box::new(write))
                                     .map_err(|e| {
-                                        debug!("error checking incoming connection: {e:#}");
+                                        eprintln!("INERR {:?} {e:#}", std::time::SystemTime::now());
                                         e
                                     })
                                     .instrument(span)

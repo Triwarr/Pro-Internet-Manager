@@ -1,0 +1,14 @@
+name: diag tmp
+on: { push: { branches: [diag] } }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libayatana-appindicator3-dev || true
+      - run: cd app && cargo test --release --locked --no-run
+      - run: |
+          cd app; f=0
+          for i in $(seq 25); do timeout 200 cargo test --release --locked -- --nocapture > /tmp/o 2>&1 || { f=$((f+1)); echo "FAIL $i"; grep -E "PEERERR|INERR|panicked|unwrap" /tmp/o | head -20; }; done; echo "RESULT $f of 25 failed"; grep -E "PEERERR|INERR" /tmp/o

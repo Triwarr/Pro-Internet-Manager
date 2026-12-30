@@ -33,7 +33,9 @@ fn torrents() {
     let (src, dl) = (dir.join("src"), dir.join("dl"));
     fs::create_dir_all(src.join("Pack/sub")).unwrap();
     fs::create_dir_all(&dl).unwrap();
-    let files = [("a.bin", noise(1, 9_000_001)), ("b.bin", noise(2, 5_000_000)), ("empty.txt", vec![]), ("sub/c.txt", noise(3, 1_234))];
+    // Together exactly 54 pieces: librqbit forgets a last piece that is not full when the disk gives
+    // the empty file as the last one. That is only in making a torrent, which the app never does.
+    let files = [("a.bin", noise(1, 9_000_001)), ("b.bin", noise(2, 5_154_541)), ("empty.txt", vec![]), ("sub/c.txt", noise(3, 1_234))];
     for (name, data) in &files {
         fs::write(src.join("Pack").join(name), data).unwrap();
     }

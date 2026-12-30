@@ -320,6 +320,12 @@ impl App {
                                             ApiState::Off => chip(ui, DIM(), &format!("127.0.0.1:{API_PORT} (off in preview)")),
                                         };
                                     });
+                                    if let Some(safe) = browser_ui::safe() {
+                                        ui.horizontal(|ui| {
+                                            field_label(ui, "Security");
+                                            if safe { chip(ui, OK(), "Safe connection, with your key") } else { chip(ui, WARN(), "No key: update the extension, or paste the key in its settings") };
+                                        });
+                                    }
                                     // 0.2.2: test 127.0.0.1:18500/ping and the update URL
                                     ui.add_space(4.0);
                                     self.connection_test_ui(ui, ctx);
@@ -344,6 +350,8 @@ impl App {
                                     if action_button(ui, "Open Chromium extension folder", false).clicked() {
                                         crate::platform::open_path(std::path::Path::new(&folder));
                                     }
+                                    ui.add_space(8.0);
+                                    self.connection_key(ui);
                                     ui.add_space(6.0);
                                     ui.label(
                                         RichText::new("The extensions forward cookies, Referer and User-Agent with each download. Stream takeover is configured in the extension.")
@@ -681,8 +689,9 @@ impl App {
         let frame = egui::Frame::new().fill(alpha(BAR(), 225)).inner_margin(egui::Margin::symmetric(16, 7));
         egui::Panel::bottom("foot").show_separator_line(false).frame(frame).show(root, |ui| {
             ui.horizontal(|ui| {
-                let (c, t) = if self.status.is_empty() { (DIM(), "Ready".to_string()) } else { (TEXT(), self.status.clone()) };
-                ui.painter().circle_filled(ui.cursor().left_center() + vec2(4.0, 0.0), 3.5, if self.status.is_empty() { ACCENT() } else { c });
+                let problem = self.config_problem.borrow().clone();
+                let (c, t) = if let Some(problem) = problem { (ERR(), problem) } else if self.status.is_empty() { (DIM(), "Ready".to_string()) } else { (TEXT(), self.status.clone()) };
+                ui.painter().circle_filled(ui.cursor().left_center() + vec2(4.0, 0.0), 3.5, if c == DIM() { ACCENT() } else { c });
                 ui.add_space(12.0);
                 ui.label(RichText::new(t).size(12.0).color(c));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1334,7 +1343,7 @@ impl eframe::App for App {
         clear_color()
     }
 
-    /// Pro Internet Manager: eframe only calls `logic` (not `ui`) while the window is minimized,
+    /// Pro Internet Manager: eframe only calls `logic` (not `ui`) while the window is minimized or covered,
     /// e.g. after "Start with Windows". Run the same queue calls as at the top of `ui` then,
     /// so Firefox bridge requests and the scheduler keep working in the background.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1346,24 +1355,25 @@ impl eframe::App for App {
         }
         self.power_step();
         self.save_queue();
-        if ctx.input(|i| i.viewport().minimized == Some(true)) || crate::tray::is_hidden() {
-            self.receive(ctx);
-            self.apply_schedule();
-            if self.auto_start {
-                self.schedule();
-            }
+        // 0.8.0: always here. `ui` does not run either while another window covers this one, and
+        // then downloads from the browser waited until somebody looked at the app.
+        self.receive(ctx);
+        self.apply_schedule();
+        if self.auto_start {
+            self.schedule();
+        }
+        let covered = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
+        if covered || crate::tray::is_hidden() {
             // 0.3.1: windows can only be created in a full pass (`ui`), never from here.
             self.progress_wake(ctx);
-            ctx.request_repaint_after(Duration::from_millis(250));
         }
+        ctx.request_repaint_after(Duration::from_millis(250));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.progress.wake_sent = None;
         self.ensure_assets(&ctx);
-        self.receive(&ctx);
-        self.apply_schedule();
         let mut actions: Vec<(u64, &'static str)> = Vec::new();
         if ui.input(|i| i.key_pressed(egui::Key::F12)) {
             self.settings_open = true;
@@ -1418,6 +1428,7 @@ impl eframe::App for App {
         // 0.3.0: standalone progress window per active download.
         self.progress_windows(&ctx);
         self.offer_window(&ctx);
+        self.ask_window(&ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
     }
 
@@ -1431,8 +1442,8 @@ impl eframe::App for App {
 pub(crate) fn demo_jobs(app: &mut App) {
     let rows: [(&str, Status, u64, u64, bool); 8] = [
         ("Ubuntu-24.04-desktop-amd64.iso", Status::Downloading, 6_012_954_624, 2_405_181_849, false),
-        ("trailer_1080p.m3u8.mp4", Status::Downloading, 0, 48_000_000, true),
-        ("youtube-dQw4w9WgXcQ.mp4", Status::Queued, 0, 0, true),
+        ("trailer_1080p.mp4", Status::Downloading, 0, 48_000_000, true),
+        ("Mountain cabin - a year in the snow.mp4", Status::Queued, 0, 0, true),
         ("ComfyUI_portable_v0.4.7z", Status::Paused, 1_932_735_283, 1_101_659_111, false),
         ("project-assets-final.zip", Status::Done, 681_574_400, 681_574_400, false),
         ("lecture-week-07.mp3", Status::Done, 54_525_952, 54_525_952, false),
@@ -1440,7 +1451,7 @@ pub(crate) fn demo_jobs(app: &mut App) {
         ("annual-report-2026.pdf", Status::Done, 4_823_449, 4_823_449, false),
     ];
     for (name, status, total, done, stream) in rows {
-        let ytdlp = name.starts_with("youtube-");
+        let ytdlp = name.starts_with("Mountain");
         let url = if ytdlp { "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string() } else { format!("https://example.invalid/{name}") };
         let job = Job::new(url, app.folder.clone(), name.to_string(), app.connections, Vec::new(), stream, ytdlp, if ytdlp { Some(1080) } else { None });
         job.total.store(total, Ordering::Relaxed);

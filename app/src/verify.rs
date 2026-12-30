@@ -96,7 +96,7 @@ pub(crate) fn section(ui: &mut egui::Ui, job: &Job) {
     let finished = job.status() == Status::Done;
     let mut expected = job.expected();
     if finished && matches!(state, Hash::None) {
-        calculate(&job.hash, job.dest.join(&job.name));
+        calculate(&job.hash, { let (folder, name) = job.place(); folder.join(name) });
     }
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());

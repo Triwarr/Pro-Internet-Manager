@@ -17,7 +17,7 @@ To load a development copy temporarily:
 Right-click a link/video/audio/image, use the toolbar popup, or scan the page.
 Current tab cookies, Referer and User-Agent are sent to the local API.
 Session cookies are included; the client forwards them to HEAD/Range requests
-and to ffmpeg for HLS/DASH.
+and to the pieces of HLS/DASH streams.
 
 Floating button:
 When a video/audio/manifest is detected, a small animated pill (globe + X)
@@ -50,7 +50,12 @@ under about:addons -> Permissions & Data -> Run on sites with restrictions.
 
 Clean-room bridge; not copied IDM code or assets.
 
-Start the app when it is not running (add-on 0.4.0 with app 0.7.0 or newer):
-Settings of the extension > tick the box while the app runs. The browser then asks for the
-permission nativeMessaging. The app writes a small file that tells the browser where it is;
-unticking the box removes it.
+The connection to the app (add-on 0.5.0 with app 0.8.0 or newer):
+Every request to the app and every answer is encrypted with a secret key (AES-256-GCM). The
+browser gets that key from the app with the permission nativeMessaging, which only this extension
+can use. A browser from Flatpak or Snap cannot do that: copy the key in the app (Options >
+Browser extension) and paste it in the settings of the extension.
+With "take over downloads", the browser stops its own download only after the app has said that it
+is in the list.
+
+Start the app when it is not running: a choice in the settings of the extension.

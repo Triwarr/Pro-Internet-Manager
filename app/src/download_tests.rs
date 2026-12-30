@@ -24,11 +24,13 @@ struct Site {
     /// Pause after every 16 KB.
     delay: Duration,
     status: Option<u16>,
+    /// More header lines, only with a GET.
+    extra: String,
 }
 
 impl Site {
     fn new(body: Vec<u8>) -> Self {
-        Self { etag: Some(format!("\"{}\"", body.iter().step_by(997).fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64)))), body, modified: None, ranges: true, lie_ranges: false, wrong_range: false, ignore_if_range: false, cut: None, delay: Duration::ZERO, status: None }
+        Self { etag: Some(format!("\"{}\"", body.iter().step_by(997).fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64)))), body, modified: None, ranges: true, lie_ranges: false, wrong_range: false, ignore_if_range: false, cut: None, delay: Duration::ZERO, status: None, extra: String::new() }
     }
 }
 
@@ -93,6 +95,9 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>, log: &Mutex<Vec<String>>, o
     let head = first.starts_with("HEAD");
     if site.ranges || (head && site.lie_ranges) {
         validators += "Accept-Ranges: bytes\r\n";
+    }
+    if !head {
+        validators += &site.extra;
     }
     let fresh = site.ignore_if_range || headers.get("if-range").is_none_or(|v| Some(v) == site.etag.as_ref() || Some(v) == site.modified.as_ref());
     let range = headers.get("range").filter(|_| site.ranges && fresh && !head).and_then(|r| r.strip_prefix("bytes=")?.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap_or(len - 1).min(len - 1))));
@@ -478,6 +483,7 @@ fn limits() {
 
     let server = Server::new(Site::new(body.clone()));
     let job = job(&folder, server.url("speed.bin"), 8);
+    let _limit = LIMIT_TEST.lock().unwrap_or_else(|e| e.into_inner());
     SPEED_LIMIT.store(1024 * 1024, Ordering::Relaxed);
     let begin = Instant::now();
     start(&job);
@@ -580,4 +586,63 @@ fn in_order_continues_after_a_pause() {
     start(&job);
     assert_done(&job, &body);
     assert_eq!(folder.files(), ["film.mkv"]);
+}
+
+#[test]
+fn the_name_that_the_server_gives() {
+    let server = Server::new(Site { extra: "Content-Disposition: attachment; filename=\"Holiday photos.zip\"\r\n".into(), ..slow(bytes(31, 3 * MB)) });
+    let folder = Folder::new();
+    let guessed = |url: String, sorted: bool| {
+        let mut job = job(&folder, url, 4);
+        job.guessed.store(true, Ordering::Relaxed);
+        let base = folder.0.clone();
+        job.sorter = sorted.then(|| std::sync::Arc::new(move |name: &str| base.join(if name.ends_with(".zip") { "Archives" } else { "Other" })) as _);
+        job
+    };
+    // Paused and continued: the same file, one name.
+    let one = guessed(server.url("download.php?id=1"), false);
+    assert_eq!(folder.files(), ["download.php"]);
+    start(&one);
+    wait(&one, |j| j.done.load(Ordering::Relaxed) > MB as u64 / 2);
+    assert_eq!(folder.files(), [".pim", "Holiday photos.zip"]);
+    one.pause();
+    ended(&one);
+    // The list on the disk has the new name, and the parts are found again after a restart.
+    let list = folder.0.join("queue.json");
+    queue::save_to(&list, std::slice::from_ref(&one)).unwrap();
+    let again = queue::load_from(&list).remove(0);
+    assert_eq!((again.name.as_str(), again.guessed.load(Ordering::Relaxed)), ("Holiday photos.zip", false));
+    assert!(again.done.load(Ordering::Relaxed) > 0);
+    start(&again);
+    assert_eq!(ended(&again), Status::Done, "{:?}", again.error());
+    assert!(fs::read(folder.0.join("Holiday photos.zip")).unwrap() == bytes(31, 3 * MB));
+    fs::remove_file(list).unwrap();
+
+    // The second gets a number and goes to the folder for its type.
+    server.change(|s| s.delay = Duration::ZERO);
+    let two = guessed(server.url("download.php?id=2"), true);
+    start(&two);
+    assert_eq!(ended(&two), Status::Done, "{:?}", two.error());
+    assert!(fs::read(folder.0.join("Archives/Holiday photos.zip")).unwrap() == bytes(31, 3 * MB));
+    let three = guessed(server.url("download.php?id=3"), false);
+    start(&three);
+    assert_eq!(ended(&three), Status::Done, "{:?}", three.error());
+    assert_eq!(folder.files(), ["Archives", "Holiday photos (2).zip", "Holiday photos.zip"]);
+
+    // Removed: nothing is left behind, under any name.
+    server.change(|s| s.delay = Duration::from_millis(4));
+    let gone = guessed(server.url("download.php?id=4"), false);
+    start(&gone);
+    wait(&gone, |j| j.done.load(Ordering::Relaxed) > 0);
+    gone.pause();
+    ended(&gone);
+    discard(&gone);
+    assert_eq!(folder.files(), ["Archives", "Holiday photos (2).zip", "Holiday photos.zip"]);
+
+    // Without a name from the server the type gives the ending.
+    server.change(|s| s.extra = "Content-Type: application/pdf\r\n".into());
+    let four = guessed(server.url("get.php?id=5"), false);
+    start(&four);
+    assert_eq!(ended(&four), Status::Done, "{:?}", four.error());
+    assert_eq!(four.place().1, "get.pdf");
 }

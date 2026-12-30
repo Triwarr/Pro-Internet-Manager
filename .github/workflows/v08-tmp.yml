@@ -1,0 +1,45 @@
+name: v08 tmp
+on: { push: { branches: [v08] } }
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libdbus-1-dev xvfb libgl1-mesa-dri libegl1 mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ffmpeg
+        shell: bash
+        run: case "$RUNNER_OS" in Windows) choco install -y --no-progress ffmpeg;; Linux) sudo apt-get install -y ffmpeg;; macOS) brew install ffmpeg;; esac
+      - run: cargo test --release --locked --manifest-path app/Cargo.toml
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - run: pip install selenium
+      - name: browser start
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          EXE=app/target/release/rust-download-manager; case "$RUNNER_OS" in Windows) EXE=$EXE.exe;; esac
+          RUN=; [ "$RUNNER_OS" = Linux ] && RUN="dbus-run-session -- xvfb-run -a"
+          $RUN python tests/browser_start.py $EXE --firefox
+      - name: log
+        if: always()
+        shell: bash
+        run: tail -60 "$APPDATA/Pro Internet Manager/logs/pim.log" "$HOME/.config/Pro Internet Manager/logs/pim.log" "$HOME/Library/Application Support/Pro Internet Manager/logs/pim.log" 2>/dev/null || true
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - shell: pwsh
+        run: |
+          tests/screenshots_windows.ps1 -Exe (Resolve-Path app/target/release/rust-download-manager.exe) -Out C:\shots
+          Get-ChildItem C:\shots\*.png | % { "PNG $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }

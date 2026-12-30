@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests "start the app from the browser" on Windows, Linux and Mac.
+"""Tests the line between the browser and the app (the key, and starting the app) on Windows, Linux and Mac.
 
 browser_start.py <app> [--firefox]
 The app must not be running. First like a browser does it: a message through a pipe. With --firefox also
@@ -43,14 +43,15 @@ def ok(text, good, more=""):
 
 
 ok("the app is not running", not running())
-message = json.dumps({"start": True}).encode()
+message = json.dumps({"start": True, "key": True}).encode()
 command = [exe, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/", "--parent-window=0"]
 if os.name == "nt":
     # The way Chrome does it.
     command = f'cmd.exe /d /s /c ""{exe}" chrome-extension://abcdefghijklmnopabcdefghijklmnop/ --parent-window=0"'
 done = subprocess.run(command, input=struct.pack("=I", len(message)) + message, stdout=subprocess.PIPE, timeout=60)
 answer = json.loads(done.stdout[4:]) if len(done.stdout) > 4 else None
-ok("a message starts the app", answer == {"ok": True}, answer)
+ok("a message starts the app", bool(answer) and answer["ok"] is True)
+ok("and gives the key", len(answer.get("key", "")) == 64)
 ok("the app goes on", running())
 
 if "--firefox" in sys.argv:
@@ -66,7 +67,6 @@ if "--firefox" in sys.argv:
     page = "11111111-2222-3333-4444-555555555555"
     options = webdriver.FirefoxOptions()
     options.add_argument("-headless")
-    options.set_preference("extensions.webextOptionalPermissionPrompts", False)
     options.set_preference("extensions.webextensions.uuids", json.dumps({"rust-download-manager@local": page}))
     service = webdriver.FirefoxService(env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"), service_args=["--allow-system-access"])
     browser = webdriver.Firefox(options=options, service=service)
@@ -78,15 +78,16 @@ if "--firefox" in sys.argv:
         time.sleep(3)
         browser.switch_to.window(browser.window_handles[-1])
         status = lambda: browser.find_element(By.ID, "status").text
+        browser.find_element(By.ID, "test").click()
+        ok("the extension got the key from the browser", wait(lambda: status().startswith("Connected"), 15), status())
         browser.find_element(By.ID, "startApp").click()
-        ok("switched on in the extension", wait(lambda: status().startswith("Done"), 15), status())
+        browser.find_element(By.ID, "save").click()
+        ok("saved", wait(lambda: status().startswith("Saved"), 15), status())
         stop()
         send = "const done = arguments[0]; browser.runtime.sendMessage({ type: 'send', url: 'http://127.0.0.1:9/test.zip' }).then(done, e => done(String(e)))"
         browser.set_script_timeout(60)
         answer = browser.execute_async_script(send)
         ok("a download starts the app", isinstance(answer, dict) and answer.get("ok"), answer)
-        browser.find_element(By.ID, "startApp").click()
-        ok("switched off again", wait(lambda: status().startswith("Switched off"), 15), status())
     finally:
         browser.quit()
     time.sleep(2)

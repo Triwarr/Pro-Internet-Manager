@@ -18,7 +18,7 @@ function setConnection(ok) {
 
 function tabInfo() {
   if (!activeTab) return null;
-  return { url: activeTab.url };
+  return { url: activeTab.url, title: activeTab.title };
 }
 
 async function send(url) {

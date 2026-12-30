@@ -105,7 +105,7 @@ button:disabled { opacity: .45; cursor: default; }
 .row .label { margin: 0; flex: 1; }
 .row input[type="url"] { flex: 1; }
 
-input[type="url"], input[type="number"] {
+input[type="url"], input[type="number"], input[type="password"] {
   width: 100%;
   background: var(--card);
   border: 1px solid var(--line);

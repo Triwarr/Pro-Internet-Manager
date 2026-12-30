@@ -1,9 +1,10 @@
-//! 0.7.0: the browser starts this app when it is not running ("native messaging"). The user
-//! switches it on in the options of the browser extension; only then the small files (Windows: and
-//! registry values) that tell the browser where the app is are written.
+//! The line between the browser and this app that needs no port ("native messaging"). The app tells
+//! every browser that it finds where it is, with a small file (Windows: and registry values). The
+//! browser then starts a second copy of this program with a pipe, only for our own extension.
 //!
-//! The browser starts a second copy of this program with a pipe. That copy starts the real app,
-//! waits until it answers, and ends. The download itself goes the normal way afterwards.
+//! That copy gives the extension the secret key for link.rs (0.8.0), and starts the real app when it
+//! is not running (0.7.0; a choice in the options of the extension). Then it ends. The download
+//! itself goes the normal way afterwards.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -13,8 +14,10 @@ use std::time::Duration;
 
 pub(crate) const NAME: &str = "io.github.triwarr.pro_internet_manager";
 const FIREFOX_ID: &str = "rust-download-manager@local";
-/// Origins of the Chromium extensions that may start the app, one per line.
-const LIST: &str = "browser-start.txt";
+/// The `key` in the manifest of the Chromium extension makes this name the same everywhere.
+const CHROMIUM_ID: &str = "hfbkppnbognbngdklnbhebpioecphnll";
+/// Up to 0.7.0: extensions that could start the app.
+const OLD_LIST: &str = "browser-start.txt";
 
 /// Was this copy started by a browser?
 pub(crate) fn from_browser(args: &[String]) -> bool {
@@ -125,7 +128,14 @@ pub(crate) fn run() -> i32 {
             Err(error) => crate::pimlog::error(format!("The browser could not start the app: {error}")),
         }
     }
-    write_message(&mut output, &serde_json::json!({ "ok": ok })).is_err() as i32
+    let mut answer = serde_json::json!({ "ok": ok, "version": env!("CARGO_PKG_VERSION") });
+    if message.get("key").is_some() {
+        match crate::link::key() {
+            Ok(key) => answer["key"] = crate::link::hex(&key).into(),
+            Err(error) => crate::pimlog::error(error),
+        }
+    }
+    write_message(&mut output, &answer).is_err() as i32
 }
 
 struct Place {
@@ -190,102 +200,65 @@ fn places() -> Vec<Place> {
     }
 }
 
-fn manifest(firefox: bool, exe: &str, origins: &[String]) -> String {
-    let mut value = serde_json::json!({ "name": NAME, "description": "Starts Pro Internet Manager", "path": exe, "type": "stdio" });
+fn manifest(firefox: bool, exe: &str) -> String {
+    let mut value = serde_json::json!({ "name": NAME, "description": "Connects the browser to Pro Internet Manager", "path": exe, "type": "stdio" });
     if firefox {
         value["allowed_extensions"] = serde_json::json!([FIREFOX_ID]);
     } else {
-        value["allowed_origins"] = serde_json::json!(origins);
+        value["allowed_origins"] = serde_json::json!([format!("chrome-extension://{CHROMIUM_ID}/")]);
     }
     serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
 #[cfg(windows)]
-fn registry(key: &str, file: Option<&std::path::Path>) -> std::io::Result<()> {
+fn registry(key: &str, file: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     let key = format!(r"{key}\{NAME}");
     let mut reg = Command::new("reg");
     reg.creation_flags(0x08000000);
-    match file {
-        Some(file) => reg.args(["add", &key, "/ve", "/t", "REG_SZ", "/d", &file.display().to_string(), "/f"]),
-        None => reg.args(["delete", &key, "/f"]),
-    };
+    reg.args(["add", &key, "/ve", "/t", "REG_SZ", "/d", &file.display().to_string(), "/f"]);
     let out = reg.output()?;
-    if out.status.success() || file.is_none() { Ok(()) } else { Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string())) }
+    if out.status.success() { Ok(()) } else { Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string())) }
 }
 
-fn list_file() -> PathBuf {
-    crate::paths::data_file(LIST)
-}
-
-fn known() -> Option<Vec<String>> {
-    std::fs::read_to_string(list_file()).ok().map(|t| t.lines().map(str::to_string).filter(|l| !l.is_empty()).collect())
-}
-
-/// Origin of an extension as the browser sends it: `chrome-extension://<32 letters>`.
-fn valid_origin(origin: &str) -> Option<String> {
-    let id = origin.strip_prefix("chrome-extension://")?.trim_end_matches('/');
-    (id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))).then(|| format!("chrome-extension://{id}/"))
-}
-
-/// In the list for the Firefox kind, which has a fixed name instead of an origin.
-const FIREFOX: &str = "firefox";
-
-fn write_all(origins: &[String]) -> std::io::Result<()> {
+fn write_all() -> std::io::Result<()> {
     let exe = std::env::current_exe()?.display().to_string();
-    let chromium: Vec<String> = origins.iter().filter(|o| *o != FIREFOX).cloned().collect();
+    let mut result = Ok(());
     for place in places() {
-        if !(if place.firefox { chromium.len() < origins.len() } else { !chromium.is_empty() }) {
-            remove(&place);
-            continue;
-        }
-        std::fs::create_dir_all(&place.folder)?;
         let file = place.folder.join(format!("{NAME}.json"));
-        crate::download::write_atomic(&file, manifest(place.firefox, &exe, &chromium).as_bytes())?;
+        let text = manifest(place.firefox, &exe);
+        // One browser with a problem does not stop the others.
+        let written = if std::fs::read_to_string(&file).is_ok_and(|old| old == text) {
+            Ok(())
+        } else {
+            std::fs::create_dir_all(&place.folder).and_then(|_| crate::download::write_atomic(&file, text.as_bytes()))
+        };
         #[cfg(windows)]
-        for key in place.keys {
-            registry(key, Some(&file))?;
+        let written = written.and_then(|_| place.keys.iter().try_for_each(|key| registry(key, &file)));
+        if let Err(error) = written {
+            result = Err(std::io::Error::other(format!("{}: {error}", file.display())));
         }
     }
-    Ok(())
+    result
 }
 
-/// The user switched it on or off in the options of the extension with this origin. Each browser
-/// kind is switched by itself.
+/// Extension 0.4.0 asks for this when its option "start the app" changes. The file is always there
+/// now; only an old Chromium extension, with another name, cannot use it.
 pub(crate) fn set(origin: &str, on: bool) -> Result<(), String> {
-    let entry = if origin.starts_with("moz-extension://") { Some(FIREFOX.to_string()) } else { valid_origin(origin) };
-    let Some(entry) = entry else { return Err("unknown extension".into()) };
-    let mut origins = known().unwrap_or_default();
-    origins.retain(|o| *o != entry);
-    if on {
-        origins.push(entry);
-    }
-    let saved = if origins.is_empty() {
-        places().iter().for_each(remove);
-        std::fs::remove_file(list_file()).or(Ok(()))
-    } else {
-        crate::download::write_atomic(&list_file(), origins.join("\n").as_bytes()).and_then(|_| write_all(&origins))
-    };
-    saved.map_err(|e| e.to_string())?;
-    crate::pimlog::info(format!("The browser may start this app: {}", if on { "on" } else { "off" }));
-    Ok(())
+    let known = origin.starts_with("moz-extension://") || origin.trim_end_matches('/') == format!("chrome-extension://{CHROMIUM_ID}");
+    if on && !known { Err("this browser extension is too old, install the new one (Options > Browser extension)".into()) } else { Ok(()) }
 }
 
-fn remove(place: &Place) {
-    let _ = std::fs::remove_file(place.folder.join(format!("{NAME}.json")));
-    #[cfg(windows)]
-    for key in place.keys {
-        let _ = registry(key, None);
-    }
-}
-
-/// At every start: the app may have moved, or a browser was installed.
+/// At every start: the app may have moved, or a browser was installed. A test copy on another port
+/// leaves the files of the installed app alone.
 pub(crate) fn refresh() {
+    if crate::api_port() != crate::API_PORT {
+        return;
+    }
     std::thread::spawn(|| {
-        if let Some(origins) = known() {
-            if let Err(error) = write_all(&origins) {
-                crate::pimlog::warn(format!("Start from the browser: {error}"));
-            }
+        let _ = std::fs::remove_file(crate::paths::data_file(OLD_LIST));
+        if let Err(error) = write_all() {
+            crate::pimlog::warn(format!("The browser cannot find this app by itself: {error}"));
         }
     });
 }
@@ -305,10 +278,14 @@ mod tests {
 
     #[test]
     fn origins() {
-        let id = "abcdefghijklmnopabcdefghijklmnop";
-        assert_eq!(valid_origin(&format!("chrome-extension://{id}")).unwrap(), format!("chrome-extension://{id}/"));
-        assert!(valid_origin("moz-extension://x").is_none() && valid_origin("chrome-extension://*").is_none());
-        assert!(manifest(true, "/x", &[]).contains(FIREFOX_ID) && !manifest(false, "/x", &["o".into()]).contains(FIREFOX_ID));
+        assert!(CHROMIUM_ID.len() == 32 && CHROMIUM_ID.bytes().all(|b| (b'a'..=b'p').contains(&b)));
+        assert!(manifest(true, "/x").contains(FIREFOX_ID) && !manifest(true, "/x").contains("chrome") && manifest(false, "/x").contains(CHROMIUM_ID));
+        assert!(set(&format!("chrome-extension://{CHROMIUM_ID}"), true).is_ok() && set("moz-extension://x", true).is_ok() && set("chrome-extension://other", true).is_err());
+        // The name follows from the key in the manifest of the extension.
+        let extension: serde_json::Value = serde_json::from_str(include_str!("../../extensions/chromium/manifest.json")).unwrap();
+        let key = { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(extension["key"].as_str().unwrap()).unwrap() };
+        let id: String = { use sha2::Digest; crate::link::hex(&sha2::Sha256::digest(key))[..32].bytes().map(|b| (b'a' + (b as char).to_digit(16).unwrap() as u8) as char).collect() };
+        assert_eq!(id, CHROMIUM_ID);
         assert!(from_browser(&["chrome-extension://abc/".into()]) && from_browser(&[format!("/h/{NAME}.json"), "x".into()]) && !from_browser(&["--minimized".into()]));
     }
 }

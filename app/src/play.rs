@@ -166,7 +166,7 @@ impl Source {
         let start = Instant::now();
         loop {
             if item.job.status() == Status::Done {
-                let path = item.index.and_then(|i| torrents::place(&item.job, i)).unwrap_or_else(|| item.job.dest.join(&item.job.name));
+                let path = item.index.and_then(|i| torrents::place(&item.job, i)).unwrap_or_else(|| { let (folder, name) = item.job.place(); folder.join(name) });
                 return read_file(&path, at, buffer);
             }
             let result = match item.index {
@@ -185,7 +185,7 @@ impl Source {
             if closed {
                 return Err(gone("the player stopped"));
             }
-            if forgotten(item.job.id) || start.elapsed() > Duration::from_secs(3600) || (item.job.epoch.load(Ordering::SeqCst) > 0 && !item.job.dest.exists()) {
+            if forgotten(item.job.id) || start.elapsed() > Duration::from_secs(3600) || (item.job.epoch.load(Ordering::SeqCst) > 0 && !item.job.place().0.exists()) {
                 return Err(gone("the download does not continue"));
             }
             thread::sleep(Duration::from_millis(100));

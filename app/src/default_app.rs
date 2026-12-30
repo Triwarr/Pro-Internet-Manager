@@ -19,18 +19,22 @@ pub(crate) fn absolute(argument: &str) -> String {
 
 /// Sends a link to the running copy, the same way as the browser extension.
 pub(crate) fn hand_over(link: &str) {
-    let body = serde_json::json!({ "url": link }).to_string();
     // The other copy may still be starting.
     for _ in 0..30 {
+        let (body, read) = match crate::link::request(serde_json::json!({ "url": link })) {
+            Ok(request) => request,
+            Err(error) => return crate::pimlog::error(error),
+        };
         let sent = TcpStream::connect(("127.0.0.1", crate::api_port())).and_then(|mut stream| {
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            write!(stream, "POST /add HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+            stream.set_read_timeout(Some(Duration::from_secs(40)))?;
+            write!(stream, "POST /sealed HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
             let mut answer = String::new();
             stream.read_to_string(&mut answer)?;
             Ok(answer)
         });
         if let Ok(answer) = sent {
-            if !answer.starts_with("HTTP/1.1 200") {
+            let answer = answer.split_once("\r\n\r\n").and_then(|(_, body)| read(body));
+            if !answer.is_some_and(|a| a["ok"] == true) {
                 crate::pimlog::warn(format!("The running copy did not accept {}", crate::pimlog::short_url(link)));
             }
             return;

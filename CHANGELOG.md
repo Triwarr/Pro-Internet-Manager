@@ -2,6 +2,19 @@
 
 What changed in every version of Pro Internet Manager. The app shows this too: **Help > Changelog**.
 
+## 0.8.0 — 2026-12-30
+
+**A private line to your browser, streams that continue, and real names** (Windows, Linux and Mac)
+
+- New: a private line between the browser and the app. They share a secret key, and everything between them is encrypted, so no other program can add downloads or read your logins. Needs browser extension 0.5.0; with an older one, or for another program, the app asks you first.
+- The browser stops its own download only when the app really has it in its list. When something goes wrong, the browser just goes on.
+- New: files get their real name, also from links such as download.php?id=1, and go to the folder for that name. YouTube videos are called after their title.
+- Streams (HLS, DASH) continue after a pause, keep to the speed limit, and work with a SOCKS5 proxy too.
+- Logins for a stream are not on the command line of ffmpeg any more, and only go to the website they belong to.
+- A pasted new link only gets the old login when it is exactly the same website, never from https to http.
+- Settings are saved completely or not at all, and the app tells you when that fails.
+- Fixed: downloads from the browser waited while another window covered the app.
+
 ## 0.7.0 — 2026-12-30
 
 **Your phone as remote control, playing while downloading, feeds, folders, slow mode and proxy** (Windows, Linux and Mac)

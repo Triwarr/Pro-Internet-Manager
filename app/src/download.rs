@@ -190,7 +190,8 @@ pub(crate) fn remove_work_dir(job: &Job) {
 /// Removes everything an unfinished download left behind: its folder and its reserved name.
 pub(crate) fn discard(job: &Job) {
     remove_work_dir(job);
-    let path = job.dest.join(&job.name);
+    let (folder, name) = job.place();
+    let path = folder.join(name);
     if job.status() != Status::Done && fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0) {
         let _ = fs::remove_file(path);
     }
@@ -203,7 +204,8 @@ pub(crate) fn finish(job: &Job, file: &Path) -> Result<u64, String> {
     ready.sync_all().map_err(|e| format!("the file could not be written completely: {e}"))?;
     let size = ready.metadata().map_err(|e| e.to_string())?.len();
     drop(ready);
-    let target = job.dest.join(&job.name);
+    let (folder, name) = job.place();
+    let target = folder.join(name);
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.is_file() && meta.len() == 0 => {}
         Ok(_) => return Err("destination already exists".into()),
@@ -212,7 +214,7 @@ pub(crate) fn finish(job: &Job, file: &Path) -> Result<u64, String> {
         }
     }
     fs::rename(file, &target).map_err(|e| e.to_string())?;
-    sync_folder(Some(&job.dest));
+    sync_folder(Some(&folder));
     remove_work_dir(job);
     Ok(size)
 }
@@ -222,11 +224,14 @@ pub(crate) fn finish(job: &Job, file: &Path) -> Result<u64, String> {
 
 /// Bytes per second for all downloads together; 0 = no limit.
 pub(crate) static SPEED_LIMIT: AtomicU64 = AtomicU64::new(0);
+/// Tests that change the limit take turns.
+#[cfg(test)]
+pub(crate) static LIMIT_TEST: Mutex<()> = Mutex::new(());
 /// Connections to one server for all downloads together; 0 = no limit.
 pub(crate) static HOST_LIMIT: AtomicU64 = AtomicU64::new(0);
 
 /// Waits until `bytes` more fit in the speed limit. Returns false when the download was stopped.
-fn throttle(bytes: usize, stopped: &dyn Fn() -> bool) -> bool {
+pub(crate) fn throttle(bytes: usize, stopped: &dyn Fn() -> bool) -> bool {
     static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
     let mut limit = SPEED_LIMIT.load(Ordering::Relaxed);
     if limit == 0 {
@@ -253,6 +258,14 @@ fn throttle(bytes: usize, stopped: &dyn Fn() -> bool) -> bool {
         std::thread::sleep((until - Instant::now().min(until)).min(Duration::from_millis(100)));
     }
     true
+}
+
+/// How much to read at once: small steps keep a speed limit smooth.
+pub(crate) fn step() -> usize {
+    match SPEED_LIMIT.load(Ordering::Relaxed) {
+        0 => CHUNK,
+        limit => (limit as usize / 20).clamp(1024, CHUNK),
+    }
 }
 
 static HOSTS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
@@ -306,7 +319,7 @@ impl Validators {
     }
 
     /// Value for `If-Range`: a strong ETag, otherwise the date.
-    fn if_range(&self) -> Option<&str> {
+    pub(crate) fn if_range(&self) -> Option<&str> {
         self.etag.as_deref().filter(|e| !e.starts_with("W/")).or(self.last_modified.as_deref())
     }
 
@@ -329,10 +342,12 @@ pub(crate) struct Probe {
     /// The server answered with an error.
     pub failed: Option<u16>,
     pub validators: Validators,
+    /// 0.8.0: what the server says about the name.
+    pub hints: names::Hints,
 }
 
 /// "bytes 100-199/1000" -> (100, 199, Some(1000)).
-fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
+pub(crate) fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
     let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?.trim().strip_prefix("bytes")?.trim();
     let (range, total) = value.split_once('/')?;
     let (first, last) = range.split_once('-')?;
@@ -345,7 +360,7 @@ fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
 
 /// Size, range support and validators. An error means that the server could not be reached.
 pub(crate) fn probe(client: &Client, url: &str, headers: &[(String, String)]) -> Result<Probe, String> {
-    let mut found = Probe { len: None, ranges: false, failed: None, validators: Validators::default() };
+    let mut found = Probe { len: None, ranges: false, failed: None, validators: Validators::default(), hints: Default::default() };
     let head = with_headers(client.head(url), headers).send();
     if let Ok(response) = &head && response.status().is_success() {
         // For HEAD, `content_length()` is the (empty) body: read the header.
@@ -353,7 +368,9 @@ pub(crate) fn probe(client: &Client, url: &str, headers: &[(String, String)]) ->
         found.len = text(header::CONTENT_LENGTH).parse().ok().filter(|l| *l > 0);
         found.ranges = text(header::ACCEPT_RANGES).contains("bytes");
         found.validators = Validators::of(response.headers());
-        if found.len.is_some() && found.ranges {
+        found.hints = names::Hints::of(response.headers(), response.url().as_str());
+        // Some pages only tell the name of the file with a GET.
+        if found.len.is_some() && found.ranges && (found.hints.has_name() || !names::weak(&filename_from_url(url))) {
             return Ok(found);
         }
     }
@@ -363,6 +380,12 @@ pub(crate) fn probe(client: &Client, url: &str, headers: &[(String, String)]) ->
         Err(error) => return Err(format!("request failed: {error}")),
     };
     let status = response.status();
+    if status.is_success() {
+        let hints = names::Hints::of(response.headers(), response.url().as_str());
+        if hints.has_name() || !found.hints.has_name() {
+            found.hints = hints;
+        }
+    }
     if status == StatusCode::PARTIAL_CONTENT {
         if let Some((0, 0, total)) = content_range(response.headers()) {
             found.ranges = true;
@@ -472,10 +495,23 @@ enum Run {
 /// Downloads `job` until it is done (`Status::Done`) or stopped.
 pub(crate) fn http_download(job: &Job) -> Result<(), String> {
     let client = client()?;
+    // 0.8.0: before anything is written, because the folder can depend on the name.
+    let mut first = None;
+    if job.guessed.load(Ordering::SeqCst) {
+        let found = probe(&client, &job.url, &job.headers)?;
+        if found.failed.is_none() {
+            settle_name(job, found.hints.name(&job.url), true);
+        }
+        first = Some(found);
+    }
     let dir = make_work_dir(job)?;
     let mut single = false;
     for attempt in 0..3 {
-        match run(job, &client, &dir, single || attempt == 2)? {
+        let probe = match first.take() {
+            Some(found) => found,
+            None => probe(&client, &job.url, &job.headers)?,
+        };
+        match run(job, &client, &dir, probe, single || attempt == 2)? {
             Run::Done => {
                 job.set_status(Status::Done);
                 return Ok(());
@@ -500,8 +536,32 @@ fn wipe(job: &Job, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run(job: &Job, client: &Client, dir: &Path, single: bool) -> Result<Run, String> {
-    let probe = probe(client, &job.url, &job.headers)?;
+/// 0.8.0: gives a download its real name, once. `sort`: it may also go to the folder for that name;
+/// not when a part is on the disk already.
+pub(crate) fn settle_name(job: &Job, name: Option<String>, sort: bool) {
+    if !job.guessed.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let Some(name) = name else { return };
+    let (old_folder, old) = job.place();
+    let folder = job.sorter.as_ref().filter(|_| sort).map(|sorter| sorter(&name)).filter(|f| fs::create_dir_all(f).is_ok()).unwrap_or_else(|| old_folder.clone());
+    let reserved = match reserve(&folder, &name) {
+        Ok(name) => name,
+        Err(error) => return pimlog::warn(format!("'{old}' keeps its name: {error}")),
+    };
+    if folder != old_folder {
+        remove_work_dir(job);
+    }
+    pimlog::info(format!("'{old}' is called '{reserved}' in {}", folder.display()));
+    *job.moved.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder, reserved));
+    // The empty file that kept the first name free.
+    let path = old_folder.join(old);
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn run(job: &Job, client: &Client, dir: &Path, probe: Probe, single: bool) -> Result<Run, String> {
     pimlog::info(format!(
         "Probe '{}': size={} range-support={} validator={}",
         job.name,
@@ -541,7 +601,7 @@ fn run(job: &Job, client: &Client, dir: &Path, single: bool) -> Result<Run, Stri
         None => {
             let total = probe.len.unwrap_or(0);
             let several = !single && probe.ranges && total > SPLIT_FROM && job.connections > 1;
-            let in_order = several && job.in_order;
+            let in_order = several && job.in_order && play::kind(&job.place().1).is_some();
             let parts = if in_order { (total / (total / 64).clamp(2 * SMALL_PART, 64 * 1024 * 1024)).max(job.connections as u64) as usize } else { job.connections };
             let segments = if several { split_ranges(total, parts) } else { vec![(0, total)] };
             let manifest = Manifest { url: job.url.clone(), total, validators: probe.validators, segments, in_order };
@@ -779,12 +839,7 @@ impl Shared<'_> {
             if self.stopped() {
                 break Err(Stop::Cancelled);
             }
-            // Small steps keep a speed limit smooth.
-            let step = match SPEED_LIMIT.load(Ordering::Relaxed) {
-                0 => CHUNK,
-                limit => (limit as usize / 20).clamp(1024, CHUNK),
-            };
-            let count = match response.read(&mut buffer[..step]) {
+            let count = match response.read(&mut buffer[..step()]) {
                 Ok(count) => count,
                 Err(error) => break Err(Stop::Failed(format!("connection lost: {error}"))),
             };

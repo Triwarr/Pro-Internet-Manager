@@ -46,7 +46,7 @@ $shots = [ordered]@{
   'main-pro-lime' = ''; 'theme-midnight' = '--theme=midnight'; 'theme-graphite' = '--theme=graphite'; 'theme-azeroth' = '--theme=azeroth'
   'options-general' = '--options=general'; 'options-connection' = '--options=connection --demo-slow'; 'options-browser-bridge' = '--options=firefox'
   'help-updates' = '--updates'; 'update-available' = '--demo-update-prompt'; 'updated' = '--demo-updated'
-  'selection' = '--demo-select'; 'refresh-address' = '--demo-refresh'; 'import-links' = '--demo-import'
+  'selection' = '--demo-select'; 'refresh-address' = '--demo-refresh'; 'add-question' = '--demo-ask'; 'import-links' = '--demo-import'
   'options-scheduler' = '--options=scheduler --after-queue=sleep'
   'torrents' = '--torrents'; 'torrent-add' = '--demo-torrent=add'; 'options-torrents' = '--torrents --options=torrents'; 'file-browser' = '--demo-files'
   'options-folders' = '--options=folders --demo-folders'; 'options-proxy' = '--options=proxy --demo-proxy'; 'options-phone' = '--options=phone --demo-phone'; 'rss-feeds' = '--demo-feeds'

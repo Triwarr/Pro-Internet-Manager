@@ -18,7 +18,7 @@ function setConnection(ok) {
 
 function tabInfo() {
   if (!activeTab) return null;
-  return { url: activeTab.url, cookieStoreId: activeTab.cookieStoreId };
+  return { url: activeTab.url, title: activeTab.title, cookieStoreId: activeTab.cookieStoreId };
 }
 
 async function send(url) {

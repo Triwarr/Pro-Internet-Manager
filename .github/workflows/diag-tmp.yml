@@ -1,14 +1,27 @@
 name: diag tmp
 on: { push: { branches: [diag] } }
 jobs:
-  t:
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libayatana-appindicator3-dev || true
-      - run: cd app && cargo test --release --locked --no-run
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - name: Build (release)
+        run: cargo build --release --locked
       - run: |
-          cd app; f=0
-          for i in $(seq 25); do timeout 200 cargo test --release --locked -- --nocapture > /tmp/o 2>&1 || { f=$((f+1)); echo "FAIL $i"; grep -E "PEERERR|INERR|panicked|unwrap" /tmp/o | head -20; }; done; echo "RESULT $f of 25 failed"; grep -E "PEERERR|INERR" /tmp/o
+          rustc --version; nproc; ls -la ~/.config 2>/dev/null || true
+          for i in 1 2 3 4 5 6; do echo "RUN $i"; cargo test --release --locked > /tmp/o 2>&1 || true; grep -E "PEERERR|INERR|panicked|Nobody|test result|torrents::tests::torrents" /tmp/o; done
+          echo ALONE; cargo test --release --locked torrents::tests::torrents 2>&1 | tail -5

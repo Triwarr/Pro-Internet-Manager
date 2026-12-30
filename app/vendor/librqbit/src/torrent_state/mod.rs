@@ -295,10 +295,12 @@ impl ManagedTorrent {
             .await
             .ok()?
             .ok()?;
+        eprintln!("STATE {}", self.with_state(|s| s.name().to_string()));
         self.live()
     }
 
     fn stop_with_error(&self, error: anyhow::Error) {
+        eprintln!("FATAL {error:?}");
         let mut g = self.locked.write();
 
         match g.state.take() {
@@ -402,6 +404,7 @@ impl ManagedTorrent {
                                         return Ok(());
                                     }
 
+                                    eprintln!("INITERR {err:?}");
                                     let result = anyhow::anyhow!("{:?}", err);
                                     t.locked.write().state = ManagedTorrentState::Error(err);
                                     t.state_change_notify.notify_waiters();

@@ -23,5 +23,4 @@ jobs:
         run: cargo build --release --locked
       - run: |
           rustc --version; nproc; ls -la ~/.config 2>/dev/null || true
-          for i in 1 2 3 4 5 6; do echo "RUN $i"; cargo test --release --locked > /tmp/o 2>&1 || true; grep -E "PEERERR|INERR|panicked|Nobody|test result|torrents::tests::torrents" /tmp/o; done
-          echo ALONE; cargo test --release --locked torrents::tests::torrents 2>&1 | tail -5
+          for i in 1 2 3; do cargo test --release --locked torrents::tests::torrents 2>&1 | tail -60; done

@@ -1,0 +1,15 @@
+name: v082 tmp
+on: { push: { branches: [v082] } }
+jobs:
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - run: cargo build --release --locked --manifest-path app/Cargo.toml
+      - shell: pwsh
+        run: |
+          tests/screenshots_windows.ps1 -Exe (Resolve-Path app/target/release/rust-download-manager.exe) -Out C:\shots
+          Get-ChildItem C:\shots\*.png | % { "PNG $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }

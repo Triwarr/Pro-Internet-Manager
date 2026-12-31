@@ -19,8 +19,8 @@ Note:
 - Chrome may show a warning at startup about extensions in developer mode.
   That is normal for unpacked extensions; just dismiss it.
 - Coming from an older version: click "Remove" there if you see it, and load this folder once.
-  It is a new folder since 0.8.2. The old one was called chromium-extension; browsers could forget
-  the extension in it at every start.
+  Do not put these files in the old folder, chromium-extension: browsers that knew an older
+  version there forget the extension at every start.
 - After updating the folder: click the round arrow (Reload) on chrome://extensions.
 
 Differences from the Firefox version:

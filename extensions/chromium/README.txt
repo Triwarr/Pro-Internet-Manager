@@ -30,6 +30,6 @@ is in the list.
 Start the app when it is not running: a choice in the settings of the extension.
 
 Coming from an older version: remove the old extension once and load this folder. It has a fixed
-name (id) since 0.5.0, which the key needs. Since 0.8.2 it is in a new folder, browser-extension:
-browsers that knew the old folder (chromium-extension) forgot the extension at every start.
+name (id) since 0.5.0, which the key needs. Do not put it in the old folder, chromium-extension:
+browsers that knew an older version there forget the extension at every start.
 The extension has the version number of the app it came with.

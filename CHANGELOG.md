@@ -2,13 +2,10 @@
 
 What changed in every version of Pro Internet Manager. The app shows this too: **Help > Changelog**.
 
-## 0.8.2 — 2026-12-31
+## Browser extension 0.8.1 — 2026-12-31
 
-**The extension stays in Chrome, Edge, Brave and Vivaldi** (Windows, Linux and Mac)
-
-- Fixed: Chrome, Edge, Brave and Vivaldi forgot the browser extension every time they were closed, after an update from an older version. The extension is in a new folder now, browser-extension. Load it one last time: remove the old extension if you still see it, click "Load unpacked" and choose the folder that Options > Browser extension shows. After that it stays, also after updates.
-- The browser extension now has the same version number as the app: 0.8.2.
-- The small update now also brings the icons of the extension.
+- Fixed: Chrome, Edge, Brave and Vivaldi forgot the extension every time they were closed, after an update from an older version. They remember the old name (id) of the extension for its folder, so it needs a new folder. Download [the extension](https://github.com/Triwarr/Pro-Internet-Manager/raw/main/extensions/download/browser-extension-chromium-0.8.1.zip), unpack it in a folder that stays, and load that folder once.
+- The extension now has the same version number as the app. Nothing else changed, and the app itself stays 0.8.1.
 
 ## 0.8.1 — 2026-12-30
 

@@ -1587,7 +1587,7 @@ fn chromium_extension_folder() -> PathBuf {
         return folder;
     }
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."));
-    // 0.8.2: not `chromium-extension` any more. Browsers remember the old name (id) of the extension
+    // After 0.8.1: not `chromium-extension` any more. Browsers remember the old name (id) of the extension
     // for that folder, and then load neither the old nor the new one at their next start.
     let folder = dir.join("browser-extension");
     if folder.is_dir() { folder } else { dir }

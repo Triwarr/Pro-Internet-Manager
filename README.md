@@ -56,8 +56,9 @@ Get the latest version from the [**Releases page**](https://github.com/Triwarr/P
 yt-dlp, ffmpeg and Deno, which are used for videos, are included. More about each system: [Install](#install).
 
 **The browser extension** is on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/)
-for Firefox, Zen, LibreWolf and Floorp. For Chrome, Edge, Brave and Vivaldi it is a folder that comes with the app:
-*Options > Browser extension* shows the steps. There is no Safari extension.
+for Firefox, Zen, LibreWolf and Floorp. For Chrome, Edge, Brave and Vivaldi,
+download [the extension](https://github.com/Triwarr/Pro-Internet-Manager/raw/main/extensions/download/browser-extension-chromium-0.8.1.zip),
+unpack it in a folder that stays, and load it with *Load unpacked* on `chrome://extensions`. There is no Safari extension.
 
 **Windows says "Windows protected your PC"?** The app isn't signed with a paid certificate, so SmartScreen
 doesn't know it. Choose *More info*, then *Run anyway*. To be sure you have the real file, compare it with

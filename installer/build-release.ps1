@@ -53,7 +53,9 @@ $full['README.txt'] = @{ Text = (Get-Content "$S\README-full.txt" -Raw).Replace(
 Pack 'full' "ProInternetManager-$Version" $full
 # The in-app update: the app and the browser extension
 $update = [ordered]@{ $Main = "$P\$Main" }
-Get-ChildItem "$Root\extensions\chromium" -File | ForEach-Object { $update["chromium-extension/$($_.Name)"] = $_.FullName }
+# With the icons: without them a browser refuses a new folder.
+$ext = (Resolve-Path "$Root\extensions\chromium").Path
+Get-ChildItem $ext -File -Recurse | ForEach-Object { $update["browser-extension/" + $_.FullName.Substring($ext.Length + 1).Replace('\', '/')] = $_.FullName }
 $list = foreach ($f in $update.GetEnumerator()) { [ordered]@{ path = $f.Key; role = $(if ($f.Key -eq $Main) { 'main' } else { 'file' }); size = (Get-Item $f.Value).Length; sha256 = (Get-FileHash $f.Value).Hash.ToLower() } }
 $manifest = [ordered]@{ product = 'Pro Internet Manager'; version = $Version; from = $From; files = @($list) } | ConvertTo-Json -Depth 4
 $zip = "$S\dist\ProInternetManager-$Version-patch.zip"; if (Test-Path $zip) { Remove-Item $zip }

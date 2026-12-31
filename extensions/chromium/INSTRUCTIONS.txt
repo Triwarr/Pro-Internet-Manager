@@ -1,4 +1,4 @@
-Pro Internet Manager Bridge - Chromium extension (Chrome / Edge / Brave)
+Pro Internet Manager Bridge - Chromium extension (Chrome / Edge / Brave / Vivaldi)
 by Triwar Design
 
 This extension is not in the Chrome Web Store. You load it as an "unpacked extension":
@@ -7,18 +7,20 @@ This extension is not in the Chrome Web Store. You load it as an "unpacked exten
      Chrome:  chrome://extensions
      Edge:    edge://extensions
      Brave:   brave://extensions
+     Vivaldi: vivaldi://extensions
 2. Turn on "Developer mode".
    Chrome/Brave: toggle at the top right. Edge: toggle in the left menu.
 3. Click "Load unpacked".
-4. Choose THIS folder (chromium-extension, the folder this file is in).
+4. Choose THIS folder (browser-extension, the folder this file is in).
 5. Start Pro Internet Manager. The extension talks to http://127.0.0.1:18500.
 
 Note:
 - Keep this folder. If you move or delete it, the extension stops working.
 - Chrome may show a warning at startup about extensions in developer mode.
   That is normal for unpacked extensions; just dismiss it.
-- Coming from extension 0.4.0 or older: click "Remove" there once, and load this folder again.
-  The extension has a fixed name now, which the safe connection to the app needs.
+- Coming from an older version: click "Remove" there if you see it, and load this folder once.
+  It is a new folder since 0.8.2. The old one was called chromium-extension; browsers could forget
+  the extension in it at every start.
 - After updating the folder: click the round arrow (Reload) on chrome://extensions.
 
 Differences from the Firefox version:

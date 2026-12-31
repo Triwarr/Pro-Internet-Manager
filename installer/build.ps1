@@ -21,10 +21,10 @@ if (-not $env:PIM_SKIP_PAYLOAD) {
   Copy-Item $AppExe "$S\payload\Pro Internet Manager.exe"
   foreach ($f in 'ffmpeg.exe','yt-dlp.exe','deno.exe','FFMPEG-NOTICE.txt','YT-DLP-NOTICE.txt') { Copy-Item "$R\$f" "$S\payload\$f" }
   Copy-Item "$S\assets\ProInternetManager.ico" "$S\payload\ProInternetManager.ico"
-  Copy-Item $Chromium "$S\payload\chromium-extension" -Recurse
+  Copy-Item $Chromium "$S\payload\browser-extension" -Recurse
   # English instructions (INSTRUCTIES.txt -> INSTRUCTIONS.txt)
-  Remove-Item "$S\payload\chromium-extension\INSTRUCTIES.txt" -Force -ErrorAction SilentlyContinue
-  Copy-Item "$S\assets\INSTRUCTIONS.txt" "$S\payload\chromium-extension\INSTRUCTIONS.txt" -Force
+  Remove-Item "$S\payload\browser-extension\INSTRUCTIES.txt" -Force -ErrorAction SilentlyContinue
+  Copy-Item "$S\assets\INSTRUCTIONS.txt" "$S\payload\browser-extension\INSTRUCTIONS.txt" -Force
   if (Test-Path "$S\_work\payload.zip") { Remove-Item "$S\_work\payload.zip" -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::CreateFromDirectory("$S\payload", "$S\_work\payload.zip", [IO.Compression.CompressionLevel]::Optimal, $false)

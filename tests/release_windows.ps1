@@ -31,7 +31,8 @@ if ((Get-FileHash $Exe).Hash -ne $want) { throw 'The patched exe is not the new 
 Probe $Exe $Version
 if (Test-Path "$env:APPDATA\Pro Internet Downloader") { throw 'The old data folder is still there' }
 if (-not (Select-String -Path $Log -Pattern "Pro Internet Manager $([regex]::Escape($From)) at" -Quiet)) { throw 'The old log was not taken over' }
-if (-not (Select-String -Path "$Dir\chromium-extension\background.js" -Pattern 'appWaitsForLink' -Quiet)) { throw 'The browser extension was not updated' }
+if (-not (Select-String -Path "$Dir\browser-extension\background.js" -Pattern 'appWaitsForLink' -Quiet)) { throw 'The browser extension was not updated' }
+if (-not (Test-Path "$Dir\browser-extension\icons\16.png")) { throw 'The icons of the browser extension are missing' }
 'OK: data folder renamed, extension updated'
 
 Run $PreviousSetup "/silent /log=C:\setup.log `"/dir=$Dir`"" "go back to $From"
@@ -39,7 +40,7 @@ Probe $Exe $From
 Run "$Dist\ProInternetManager-$Version-Setup.exe" "/silent /log=C:\setup.log `"/dir=$Dir`"" "upgrade with the $Version Setup"
 Probe $Exe $Version
 if ((Get-FileHash $Exe).Hash -ne $want) { throw 'The installed exe is not the new exe' }
-foreach ($f in 'ffmpeg.exe', 'yt-dlp.exe', 'deno.exe', 'Uninstall.exe', 'chromium-extension\manifest.json') { if (-not (Test-Path "$Dir\$f")) { throw "Missing after install: $f" } }
+foreach ($f in 'ffmpeg.exe', 'yt-dlp.exe', 'deno.exe', 'Uninstall.exe', 'browser-extension\manifest.json') { if (-not (Test-Path "$Dir\$f")) { throw "Missing after install: $f" } }
 & "$Dir\ffmpeg.exe" -version | Select-Object -First 1
 "yt-dlp $(& "$Dir\yt-dlp.exe" --version)"
 & "$Dir\deno.exe" --version | Select-Object -First 1

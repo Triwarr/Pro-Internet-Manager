@@ -20,7 +20,7 @@ strip "$OUT/pro-internet-manager" || true
 cp "$HERE"/install.sh "$HERE"/uninstall.sh "$HERE"/README.txt "$HERE"/*-NOTICE.txt "$OUT/"
 cp "$ROOT/app/patchnotes.txt" "$OUT/"
 cp "$ROOT/LICENSE" "$OUT/LICENSE.txt"
-cp -r "$ROOT/extensions/chromium" "$OUT/chromium-extension"
+cp -r "$ROOT/extensions/chromium" "$OUT/browser-extension"
 CONVERT="$(command -v magick || command -v convert)"
 "$CONVERT" -size 128x128 -depth 8 "rgba:$ROOT/app/assets/pim_icon.rgba" "$OUT/icons/pro-internet-manager.png"
 
@@ -41,7 +41,7 @@ PATCH="$NAME-update.zip"
 python3 -I - "$OUT" "$VERSION" "$DIST/$PATCH" <<'PY'
 import hashlib, json, os, sys, zipfile
 folder, version, out = sys.argv[1:]
-paths = ["pro-internet-manager"] + [f"chromium-extension/{n}" for n in sorted(os.listdir(f"{folder}/chromium-extension")) if os.path.isfile(f"{folder}/chromium-extension/{n}")]
+paths = ["pro-internet-manager"] + sorted(os.path.relpath(os.path.join(d, n), folder) for d, _, names in os.walk(f"{folder}/browser-extension") for n in names)
 data = {p: open(f"{folder}/{p}", "rb").read() for p in paths}
 manifest = {"product": "Pro Internet Manager", "version": version, "from": "", "files": [
     {"path": p, "role": "main" if p == paths[0] else "file", "size": len(data[p]), "sha256": hashlib.sha256(data[p]).hexdigest()} for p in paths]}

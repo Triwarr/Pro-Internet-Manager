@@ -209,7 +209,7 @@ internal static class Engine
     public const string IconName = "ProInternetManager.ico";
     public const string UninstallExe = "Uninstall.exe";
     public const string ListFile = "uninstall.dat";
-    public const string Version = "0.8.1";
+    public const string Version = "0.8.2";
     public const string Publisher = "Triwar Design";
     public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProInternetManager";
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -447,7 +447,7 @@ internal static class Engine
                 {
                     string name = e.FullName.Replace('/', '\\');
                     if (name.EndsWith("\\")) continue;
-                    if (!o.Chromium && name.StartsWith("chromium-extension\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!o.Chromium && name.StartsWith("browser-extension\\", StringComparison.OrdinalIgnoreCase)) continue;
                     entries.Add(e);
                     total += e.Length;
                 }
@@ -1381,7 +1381,7 @@ internal sealed class SetupForm : ThemedForm
         p.Controls.Add(Lbl("Pro Internet Manager downloads in segments, grabs videos from YouTube and HLS streams, and works with your browser through a local bridge.", 0, 34, CW, 46, 10f, Theme.Dim, false));
         Card card = CardAt(0, 92, CW, 190);
         card.Controls.Add(Lbl("What will be installed", 22, 14, 400, 26, 11f, Theme.Text, true));
-        string[] items = { "Pro Internet Manager (themes Pro Lime, Midnight, Graphite and Azeroth)", "yt-dlp, ffmpeg and Deno (JavaScript runtime) for YouTube and merging video and audio", "Chromium extension (Chrome, Edge, Brave) as a folder, optional", "Link to the signed Firefox extension", "Uninstall.exe and an entry in Installed apps" };
+        string[] items = { "Pro Internet Manager (themes Pro Lime, Midnight, Graphite and Azeroth)", "yt-dlp, ffmpeg and Deno (JavaScript runtime) for YouTube and merging video and audio", "Chromium extension (Chrome, Edge, Brave, Vivaldi) as a folder, optional", "Link to the signed Firefox extension", "Uninstall.exe and an entry in Installed apps" };
         for (int i = 0; i < items.Length; i++)
         {
             card.Controls.Add(Lbl("\u25CF", 24, 50 + i * 26, 18, 24, 7f, Theme.Accent, false));
@@ -1498,7 +1498,7 @@ internal sealed class SetupForm : ThemedForm
         optDesktop = OptionRow(p, 0, "desktopBox", "Desktop shortcut", "Pro Internet Manager.lnk on your desktop.", true);
         optStart = OptionRow(p, 70, "startBox", "Start menu shortcut", "Find the app via Start and search.", true);
         optAuto = OptionRow(p, 140, "autoBox", "Start with Windows (minimized)", "The bridge is then ready for the browser extension right away. Can be changed later in Options.", false);
-        optChromium = OptionRow(p, 210, "chromiumBox", "Include Chromium extension (Chrome, Edge, Brave)", "Unpacked extension folder in the install folder. Firefox gets a link on the last screen.", true);
+        optChromium = OptionRow(p, 210, "chromiumBox", "Include Chromium extension (Chrome, Edge, Brave, Vivaldi)", "Unpacked extension folder in the install folder. Firefox gets a link on the last screen.", true);
         optLaunch = OptionRow(p, 280, "launchBox", "Launch Pro Internet Manager after installation", "Starts the app when you click Finish.", true);
         return p;
     }
@@ -1552,9 +1552,9 @@ internal sealed class SetupForm : ThemedForm
         Card cr = CardAt(0, 218, CW, 110);
         cr.Controls.Add(Lbl("Chrome, Edge and Brave", 22, 12, 400, 26, 11.5f, Theme.Text, true));
         cr.Controls.Add(Lbl("Unpacked folder in the install folder, load it via Developer mode.", 22, 40, CW - 270, 24, 9.5f, Theme.Dim, false));
-        cr.Controls.Add(Lbl("Instructions are also in chromium-extension\\INSTRUCTIONS.txt", 22, 70, CW - 270, 22, 9f, Theme.Dim, false));
+        cr.Controls.Add(Lbl("Instructions are also in browser-extension\\INSTRUCTIONS.txt", 22, 70, CW - 270, 22, 9f, Theme.Dim, false));
         chromiumBtn = new RoundButton("Install Chromium extension", false) { Location = P(CW - 20 - 210, 32), Size = Sz(210, 46), Font = new Font("Segoe UI Semibold", 9.5f) };
-        chromiumBtn.Click += delegate { ChromiumHelp.ShowFor(this, Path.Combine(InstallDir(), "chromium-extension"), true); };
+        chromiumBtn.Click += delegate { ChromiumHelp.ShowFor(this, Path.Combine(InstallDir(), "browser-extension"), true); };
         cr.Controls.Add(chromiumBtn);
         p.Controls.Add(cr);
         return p;
@@ -1795,7 +1795,7 @@ internal sealed class SetupForm : ThemedForm
             Log("Placed ProInternetManager.ico  (35 KB)");
             string[] th = { "lime", "midnight", "graphite", "azeroth" };
             string[] sz = { "16", "32", "48", "96", "128" };
-            for (int n = 0; n < 20; n++) Log("Placed chromium-extension\\icons\\" + th[n % 4] + "\\" + sz[n % 5] + ".png  (2 KB)");
+            for (int n = 0; n < 20; n++) Log("Placed browser-extension\\icons\\" + th[n % 4] + "\\" + sz[n % 5] + ".png  (2 KB)");
             Log("Placed FFMPEG-NOTICE.txt  (483 B)");
         }
         FlushLog();
@@ -1923,7 +1923,7 @@ internal static class Preview
             SetupForm f = new SetupForm(true, std);
             Shot(f, delegate { f.PreviewShow(idx); }, Path.Combine(outDir, un[i] + ".png"));
         }
-        Shot(new ChromiumHelp(Path.Combine(std, "chromium-extension"), false), null, Path.Combine(outDir, "8_chromium_help.png"));
+        Shot(new ChromiumHelp(Path.Combine(std, "browser-extension"), false), null, Path.Combine(outDir, "8_chromium_help.png"));
     }
 }
 #endif

@@ -14,7 +14,7 @@ Good to know
   To quit, choose Exit there.
 - macOS may ask if the app can use your Downloads folder: choose Allow.
 - Browser extensions: Firefox and Zen use the signed add-on, Chrome, Brave and Edge the
-  chromium-extension folder. See Options > Browser bridge. There is no Safari extension.
+  browser-extension folder. See Options > Browser bridge. There is no Safari extension.
 - Updates: the app checks GitHub at every start. Click Update, then Apply update.
 - Settings and log: ~/Library/Application Support/Pro Internet Manager
 

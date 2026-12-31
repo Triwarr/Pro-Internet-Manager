@@ -317,8 +317,8 @@ pub fn mac_extension_folder() -> Option<std::path::PathBuf> {
         Ok(())
     }
     DONE.get_or_init(|| {
-        let from = mac_app()?.join("Contents/Resources/chromium-extension");
-        let to = crate::paths::data_file("chromium-extension");
+        let from = mac_app()?.join("Contents/Resources/browser-extension");
+        let to = crate::paths::data_file("browser-extension");
         let manifest = |dir: &Path| std::fs::read(dir.join("manifest.json")).ok();
         if manifest(&to).is_none() || manifest(&to) != manifest(&from) {
             if let Err(e) = copy(&from, &to) {

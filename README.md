@@ -30,7 +30,7 @@ implementation: no code, assets or branding from IDM or any other download manag
 ## Highlights
 
 - **Grab** files, videos and streams from the page you are on, with the extension for Firefox, Chrome,
-  Edge and Brave. It lists what can be downloaded, with type and quality.
+  Edge, Brave and Vivaldi. It lists what can be downloaded, with type and quality.
 - **Torrents** have a tab of their own: magnet links and `.torrent` files, with a choice of files.
 - **Speed up**: several connections for every file, and a window that shows what each of them does.
 - **Continue** after a pause, a restart or an expired link. A new link is taken from your browser, and the
@@ -56,7 +56,7 @@ Get the latest version from the [**Releases page**](https://github.com/Triwarr/P
 yt-dlp, ffmpeg and Deno, which are used for videos, are included. More about each system: [Install](#install).
 
 **The browser extension** is on [addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/)
-for Firefox, Zen, LibreWolf and Floorp. For Chrome, Edge and Brave it is a folder that comes with the app:
+for Firefox, Zen, LibreWolf and Floorp. For Chrome, Edge, Brave and Vivaldi it is a folder that comes with the app:
 *Options > Browser extension* shows the steps. There is no Safari extension.
 
 **Windows says "Windows protected your PC"?** The app isn't signed with a paid certificate, so SmartScreen

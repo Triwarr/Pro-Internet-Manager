@@ -338,10 +338,10 @@ impl App {
                                         open_firefox_addon();
                                     }
                                     ui.add_space(8.0);
-                                    ui.label(RichText::new("Chrome, Edge, Brave (Chromium)").family(semibold()).size(14.0).color(TEXT()));
+                                    ui.label(RichText::new("Chrome, Edge, Brave, Vivaldi (Chromium)").family(semibold()).size(14.0).color(TEXT()));
                                     let folder = chromium_extension_folder();
                                     numbered(ui, 1, "Open chrome://extensions (edge://extensions in Edge) and switch on Developer mode.");
-                                    numbered(ui, 2, "Click \"Load unpacked\" and choose the chromium-extension folder:");
+                                    numbered(ui, 2, "Remove an older version of the extension there, if you have one. Then click \"Load unpacked\" and choose this folder:");
                                     egui::Frame::new().fill(FIELD()).stroke(Stroke::new(1.0, CARD_BORDER())).corner_radius(8.0).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.label(RichText::new(folder.display().to_string()).size(11.5).color(TEXT()));
@@ -1575,11 +1575,11 @@ fn open_firefox_addon() {
     crate::update::open_url(FIREFOX_ADDON_URL);
 }
 
-/// chromium-extension folder next to the exe (installed by the setup), else the exe folder.
+/// browser-extension folder next to the exe (installed by the setup), else the exe folder.
 fn chromium_extension_folder() -> PathBuf {
     // Screenshots show the folder of a normal Windows installation.
     if crate::autostart::is_demo() {
-        return PathBuf::from(r"C:\Program Files\Pro Internet Manager\chromium-extension");
+        return PathBuf::from(r"C:\Program Files\Pro Internet Manager\browser-extension");
     }
     // macOS: a copy outside the app, because a browser cannot open a folder inside an app.
     #[cfg(target_os = "macos")]
@@ -1587,7 +1587,9 @@ fn chromium_extension_folder() -> PathBuf {
         return folder;
     }
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."));
-    let folder = dir.join("chromium-extension");
+    // 0.8.2: not `chromium-extension` any more. Browsers remember the old name (id) of the extension
+    // for that folder, and then load neither the old nor the new one at their next start.
+    let folder = dir.join("browser-extension");
     if folder.is_dir() { folder } else { dir }
 }
 

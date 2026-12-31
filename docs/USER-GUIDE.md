@@ -2,7 +2,7 @@
 
 <h1 align="center">Pro Internet Manager user guide</h1>
 
-<p align="center">For version 0.8.1 on Windows, Linux and Mac.</p>
+<p align="center">For version 0.8.2 on Windows, Linux and Mac.</p>
 
 **New here?** Install the [browser extension](#browser-extension), open a page with a file or video, and click the
 globe. That is all you need for a first download. Something not clear? Look at the [questions](#questions-and-answers).
@@ -129,7 +129,7 @@ The app knows Tailscale, WireGuard (connections whose name starts with `wg`) and
 With the extension you send downloads straight from the browser, together with your login for that site.
 
 - **Firefox, Zen, LibreWolf, Floorp:** install [Pro Internet Manager Bridge](https://addons.mozilla.org/en-US/firefox/addon/pro-internet-manager-bridge/).
-- **Chrome, Edge, Brave:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `chromium-extension` folder. **Options > Browser extension** shows where it is.
+- **Chrome, Edge, Brave, Vivaldi:** open `chrome://extensions`, switch on Developer mode, click **Load unpacked** and choose the `browser-extension` folder. **Options > Browser extension** shows where it is.
 - **Safari:** there is no extension.
 
 **Start the app by itself:** open the settings of the extension and tick **Start Pro Internet Manager when it is not running** . A download then starts the app in the tray. This doesn't work with browsers installed as Flatpak or Snap.
@@ -138,7 +138,7 @@ With the extension you send downloads straight from the browser, together with y
 
 ![The question for a download that came without the key](screenshots/add-question.png)
 
-**"Add this download?"** appears when a download comes from an older extension or from another program. Did you just start it yourself? Then choose **Add**, and update the extension to 0.5.0 or newer. Otherwise choose **Don't add**. In Chrome, Edge and Brave, remove the old extension once and load the `chromium-extension` folder again.
+**"Add this download?"** appears when a download comes from an older extension or from another program. Did you just start it yourself? Then choose **Add**, and update the extension to 0.5.0 or newer. Otherwise choose **Don't add**. In Chrome, Edge, Brave and Vivaldi, remove the old extension once and load the `browser-extension` folder.
 
 Right-click a link or magnet link and choose **Download with Pro Internet Manager**, or click the globe that appears on pages with video or audio.
 
@@ -246,6 +246,7 @@ Unfinished parts are in a hidden folder `.pim` in your download folder. It disap
 
 - **Open log** in the download window shows the full reason. Logins are never written to it.
 - **"Extension not connected":** start the app first, then wait 30 seconds. **Options > Browser extension > Test connection** shows what is missing.
+- **Chrome, Edge, Brave or Vivaldi forgets the extension when it closes:** that happened with the old folder, `chromium-extension`. Update to 0.8.2, and load the `browser-extension` folder once. **Options > Browser extension** shows where it is.
 - **"No connection key" in the browser:** start the app (0.8.0 or newer) once, then try again. With Flatpak or Snap, paste the key: see [Browser extension](#browser-extension).
 - **"Your settings could not be saved"** or **"The list of downloads could not be saved"** at the bottom of the window: the disk is full, or the settings folder can't be written. The app keeps trying, and the message goes away when it works again.
 - **The download starts again from 0:** the file on the server changed, or the server cannot continue downloads. The app never mixes an old and a new file.

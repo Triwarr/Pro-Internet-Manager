@@ -40,7 +40,7 @@ install -m 755 "$ROOT/app/target/release/rust-download-manager" "$APP/Contents/M
 strip "$APP/Contents/MacOS/pro-internet-manager"
 sed "s/{VERSION}/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"; plutil -lint "$APP/Contents/Info.plist"
 cp "$ROOT/app/assets/ProInternetManager.icns" "$ROOT/LICENSE" "$HERE/NOTICE.txt" "$APP/Contents/Resources/"
-cp -R "$ROOT/extensions/chromium" "$APP/Contents/Resources/chromium-extension"
+cp -R "$ROOT/extensions/chromium" "$APP/Contents/Resources/browser-extension"
 "$HERE/sign.sh" "$APP"
 python3 "$HERE/make-patch.py" "$APP" "$VERSION" "$DIST/$NAME-update.zip"
 

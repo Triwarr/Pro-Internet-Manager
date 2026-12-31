@@ -1,12 +1,12 @@
-Pro Internet Manager 0.8.1 for Linux (x86_64) - by Triwar Design
+Pro Internet Manager 0.8.2 for Linux (x86_64) - by Triwar Design
 ================================================================
 
 Made for CachyOS / Arch with KDE Plasma. Should work on other modern x86_64
 distributions too (glibc 2.39 or newer). Tested on Ubuntu 24.04 (X11).
 
 Install (recommended, no root needed)
-  tar -xzf ProInternetManager-0.8.1-linux-x86_64.tar.gz
-  cd ProInternetManager-0.8.1-linux-x86_64
+  tar -xzf ProInternetManager-0.8.2-linux-x86_64.tar.gz
+  cd ProInternetManager-0.8.2-linux-x86_64
   ./install.sh
 Then start "Pro Internet Manager" from the application menu (or run pro-internet-manager).
 install.sh copies the app to ~/.local/opt/pro-internet-manager, adds a menu entry and an
@@ -47,7 +47,7 @@ Browser extension (same extensions as on Windows; they talk to 127.0.0.1:18500)
 - Firefox and Firefox-based browsers (Zen, LibreWolf, Floorp): Options > Browser extension >
   install the signed add-on from addons.mozilla.org.
 - Chromium, Chrome, Brave, Vivaldi: open chrome://extensions, turn on Developer mode,
-  "Load unpacked" and choose the chromium-extension folder in the install folder.
+  "Load unpacked" and choose the browser-extension folder in the install folder.
 
 Updates: the app checks GitHub at every start. Click Update, then Apply update: it closes,
 replaces itself (the old version is kept in _backup_<version>) and starts again. When a new
